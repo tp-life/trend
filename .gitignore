@@ -1,0 +1,15 @@
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+bin/
+coverage.out
+web/node_modules/
+web/dist/
+web/.vite/
+
+*.tsbuildinfo
+
+.env.native
+.run/

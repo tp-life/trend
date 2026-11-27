@@ -1,0 +1,144 @@
+openapi: 3.1.0
+info:
+  title: TrendRadar API
+  version: 0.1.0
+  description: Initial MVP API contract. Fields are subject to implementation review.
+servers:
+  - url: http://localhost:8080/api/v1
+paths:
+  /healthz:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: Service healthy
+  /events:
+    get:
+      summary: List aggregated events
+      parameters:
+        - in: query
+          name: channel
+          description: radar keeps events that pass the hotspot quality gate; latest returns every non-archived event.
+          schema: { type: string, enum: [radar, latest] }
+        - in: query
+          name: region
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: sort
+          schema: { type: string, enum: [hot, trend, recent] }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: cursor
+          schema: { type: string }
+      responses:
+        "200":
+          description: Event page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Event" }
+                  next_cursor: { type: [string, "null"] }
+  /events/{event_id}:
+    get:
+      summary: Get event detail
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Event detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventDetail" }
+        "404":
+          description: Event not found
+  /events/{event_id}/timeline:
+    get:
+      summary: Get event heat timeline
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Time series
+  /events/{event_id}/items:
+    get:
+      summary: List source items linked to event
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Source item list
+  /trends:
+    get:
+      summary: List rising events
+      responses:
+        "200":
+          description: Trend signals
+  /opportunities:
+    get:
+      summary: List commercial opportunity hypotheses
+      responses:
+        "200":
+          description: Opportunity list
+  /reports:
+    get:
+      summary: List generated reports
+      responses:
+        "200":
+          description: Report list
+  /sources:
+    get:
+      summary: List source status and authorization metadata
+      responses:
+        "200":
+          description: Source health and policy status
+components:
+  parameters:
+    EventId:
+      in: path
+      name: event_id
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    Event:
+      type: object
+      required: [id, title, status, first_seen_at, last_seen_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        summary: { type: [string, "null"] }
+        category: { type: [string, "null"] }
+        status: { type: string }
+        hot_score: { type: [number, "null"] }
+        trend_score: { type: [number, "null"] }
+        source_count: { type: integer }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    EventDetail:
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  source: { type: string }
+                  title: { type: string }
+                  url: { type: [string, "null"], format: uri }
+                  published_at: { type: [string, "null"], format: date-time }
+            evidence:
+              type: array
+              items: { type: object }

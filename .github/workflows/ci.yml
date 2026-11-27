@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: trendradar
+          POSTGRES_PASSWORD: trendradar
+          POSTGRES_DB: trendradar_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trendradar -d trendradar_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./...
+      - name: Integration tests
+        env:
+          TRENDRADAR_TEST_DATABASE_URL: postgres://trendradar:trendradar@localhost:5432/trendradar_test?sslmode=disable
+        run: go test ./internal/integration -v
+      - name: Build binaries
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o /tmp/trendradar-api ./cmd/api
+          CGO_ENABLED=0 go build -trimpath -o /tmp/trendradar-worker ./cmd/worker
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
