@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"log/slog"
 	"net"
@@ -66,10 +67,17 @@ func accessLog(log *slog.Logger) func(http.Handler) http.Handler {
 }
 
 func cors(allowedOrigin string) func(http.Handler) http.Handler {
+	allowAll := strings.TrimSpace(allowedOrigin) == "*"
+	allowedSet := map[string]bool{}
+	for _, part := range strings.Split(allowedOrigin, ",") {
+		if o := strings.TrimSpace(part); o != "" {
+			allowedSet[o] = true
+		}
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			origin := r.Header.Get("Origin")
-			if origin != "" && (allowedOrigin == "*" || origin == allowedOrigin) {
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" && (allowAll || allowedSet[origin]) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -132,13 +140,21 @@ func adminAuth(key string) func(http.Handler) http.Handler {
 }
 
 func validKey(r *http.Request, header, expected string) bool {
+	if expected == "" {
+		return false
+	}
 	got := strings.TrimSpace(r.Header.Get(header))
 	if got == "" {
-		if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-			got = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer"))
+		if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+			got = strings.TrimSpace(auth[7:])
 		}
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
+	if got == "" {
+		return false
+	}
+	gotSum := sha256.Sum256([]byte(got))
+	expSum := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(gotSum[:], expSum[:]) == 1
 }
 
 func actorFrom(r *http.Request) string {

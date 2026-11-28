@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/tping/trendradar/internal/browser"
 )
 
 // Cursor is an opaque, JSON-serializable checkpoint. Connectors must tolerate
@@ -58,6 +61,7 @@ type Connector interface {
 // JSON registered in the sources table.
 type Config struct {
 	SourceCode        string
+	AccessMethod      string
 	ConfigJSON        json.RawMessage
 	UserAgent         string
 	GitHubToken       string
@@ -69,6 +73,8 @@ type Config struct {
 	ZhihuAccessSecret string
 	SocialToAIAPIKey  string
 	FallbackRSSFeeds  []string
+	Browser           browser.Config
+	BrowserFetcher    browser.Fetcher
 }
 
 // Factory builds a connector for one registered source.
@@ -98,10 +104,13 @@ type ClassifiedError struct {
 }
 
 func (e *ClassifiedError) Error() string {
+	if msg := strings.TrimSpace(e.Message); msg != "" {
+		return fmt.Sprintf("%s: %s", e.Kind, msg)
+	}
 	if e.Err != nil {
 		return fmt.Sprintf("%s: %v", e.Kind, e.Err)
 	}
-	return string(e.Kind) + ": " + e.Message
+	return string(e.Kind)
 }
 
 func (e *ClassifiedError) Unwrap() error { return e.Err }

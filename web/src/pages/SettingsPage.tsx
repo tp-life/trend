@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, getConfig, saveConfig, type ApiError } from '../lib/api'
-import { useToast, PageHeader, Icon } from '../components/common'
+import { useApi } from '../lib/useApi'
+import { useToast, PageHeader, Icon, Badge } from '../components/common'
 import { getPreferences, savePreferences, type Preferences } from '../lib/prefs'
 
 export function SettingsPage() {
@@ -9,6 +10,7 @@ export function SettingsPage() {
   const [keywordInput, setKeywordInput] = useState(() => getPreferences().watchKeywords.join(', '))
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState<string | null>(null)
+  const { data: runtime, reload: reloadRuntime } = useApi((signal) => api.runtime(signal))
   const toast = useToast()
 
   const save = () => {
@@ -167,6 +169,45 @@ export function SettingsPage() {
       </section>
 
       <section className="card card-pad" style={{ marginTop: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h2 style={{ fontSize: 15 }}>无头浏览器与定时调度引擎</h2>
+          <button className="btn small" onClick={reloadRuntime}>
+            <Icon name="refresh" size={12} /> 检测状态
+          </button>
+        </div>
+        {runtime ? (
+          <>
+            <div className="pill-row" style={{ marginBottom: 10 }}>
+              <Badge tone={runtime.browser.available ? 'teal' : 'red'}>
+                {runtime.browser.available ? '无头浏览器已就绪' : '未检测到浏览器'}
+              </Badge>
+              <span className="tag">运行模式：{runtime.browser.mode}</span>
+              <span className="tag">并发标签页上限：{runtime.browser.max_concurrency}</span>
+              <span className="tag">单页超时：{runtime.browser.timeout_seconds}s</span>
+              <span className="tag">默认时区：{runtime.default_timezone}</span>
+              <span className="tag">
+                无头浏览器源：{runtime.headless_enabled} / {runtime.headless_sources} 已启用
+              </span>
+            </div>
+            <div className="inline-note">
+              {runtime.browser.message}
+              {runtime.browser.target && (
+                <>
+                  {' · '}
+                  <span className="mono">{runtime.browser.target}</span>
+                </>
+              )}
+            </div>
+            <div className="inline-note" style={{ marginTop: 6 }}>
+              支持内置站点预设：<span className="mono">{runtime.presets.join(', ')}</span>。可在「数据源」页单独或批量配置采集时机（固定间隔 / 每日定点 / Cron 表达式 + 活跃时段）。
+            </div>
+          </>
+        ) : (
+          <div className="inline-note">正在读取运行环境状态…</div>
+        )}
+      </section>
+
+      <section className="card card-pad" style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 15, marginBottom: 10 }}>安全与部署提示</h2>
         <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--ink-soft)', fontSize: 12.5 }}>
           <li>单用户本地模式可以留空密钥；公网暴露前必须设置两个密钥并通过反向代理启用 TLS。</li>
@@ -196,7 +237,11 @@ export function SettingsPage() {
                 ['GET', '/api/v1/trends', '趋势信号，缺失数据标记 data_insufficient'],
                 ['GET', '/api/v1/opportunities', '机会假设列表'],
                 ['GET', '/api/v1/reports', '日报 / 周报'],
-                ['GET', '/api/v1/sources', '授权矩阵与来源健康'],
+                ['GET', '/api/v1/sources', '授权矩阵、采集时机与来源健康'],
+                ['POST', '/api/v1/sources', '新增无头浏览器或自定义数据源（管理员）'],
+                ['POST', '/api/v1/sources/{code}/run', '立即触发单源采集任务（管理员）'],
+                ['POST', '/api/v1/sources/schedule/batch', '批量配置定时采集时机（管理员）'],
+                ['GET', '/api/v1/system/runtime', '无头浏览器就绪状态与调度环境'],
                 ['POST', '/api/v1/events/{id}/merge-review', '人工合并（管理员）'],
                 ['POST', '/api/v1/events/{id}/split-review', '人工拆分（管理员）'],
               ].map(([method, path, note]) => (

@@ -29,6 +29,12 @@ type Source struct {
 	RateLimitPolicy        *string         `json:"rate_limit_policy"`
 	Enabled                bool            `json:"enabled"`
 	ScheduleSeconds        int             `json:"schedule_seconds"`
+	ScheduleType           string          `json:"schedule_type"`
+	ScheduleCron           *string         `json:"schedule_cron"`
+	ScheduleTimes          []string        `json:"schedule_times"`
+	ScheduleTimezone       string          `json:"schedule_timezone"`
+	ActiveWindowStart      *string         `json:"active_window_start"`
+	ActiveWindowEnd        *string         `json:"active_window_end"`
 	Config                 json.RawMessage `json:"config"`
 	Cursor                 json.RawMessage `json:"-"`
 	NextRunAt              *time.Time      `json:"next_run_at"`
@@ -86,32 +92,41 @@ type SourceItem struct {
 	UpdatedAt          time.Time          `json:"updated_at"`
 }
 
+// EventSource is a compact source attribution attached to an event.
+type EventSource struct {
+	Code  string `json:"code"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
 // Event is an aggregated news event.
 type Event struct {
-	ID                   uuid.UUID  `json:"id"`
-	Title                string     `json:"title"`
-	Summary              *string    `json:"summary"`
-	Category             *string    `json:"category"`
-	LanguageGroup        *string    `json:"language_group"`
-	Region               *string    `json:"region"`
-	Keywords             []string   `json:"keywords"`
-	Status               string     `json:"status"`
-	Confidence           *float64   `json:"confidence"`
-	HotScore             *float64   `json:"hot_score"`
-	TrendScore           *float64   `json:"trend_score"`
-	TrendLabel           *string    `json:"trend_label"`
-	Growth               *float64   `json:"growth"`
-	Acceleration         *float64   `json:"acceleration"`
-	AnomalyScore         *float64   `json:"anomaly_score"`
-	SourceCount          int        `json:"source_count"`
-	ItemCount            int        `json:"item_count"`
-	FirstSeenAt          time.Time  `json:"first_seen_at"`
-	LastSeenAt           time.Time  `json:"last_seen_at"`
-	CurrentVersion       int        `json:"current_version"`
-	SentimentUpdatedAt   *time.Time `json:"-"`
-	OpportunityUpdatedAt *time.Time `json:"-"`
-	CreatedAt            time.Time  `json:"created_at"`
-	UpdatedAt            time.Time  `json:"updated_at"`
+	ID                   uuid.UUID     `json:"id"`
+	Title                string        `json:"title"`
+	Summary              *string       `json:"summary"`
+	Category             *string       `json:"category"`
+	LanguageGroup        *string       `json:"language_group"`
+	Region               *string       `json:"region"`
+	Keywords             []string      `json:"keywords"`
+	Status               string        `json:"status"`
+	Confidence           *float64      `json:"confidence"`
+	HotScore             *float64      `json:"hot_score"`
+	TrendScore           *float64      `json:"trend_score"`
+	TrendLabel           *string       `json:"trend_label"`
+	Growth               *float64      `json:"growth"`
+	Acceleration         *float64      `json:"acceleration"`
+	AnomalyScore         *float64      `json:"anomaly_score"`
+	SourceCount          int           `json:"source_count"`
+	ItemCount            int           `json:"item_count"`
+	Sources              []EventSource `json:"sources,omitempty"`
+	PrimaryURL           *string       `json:"primary_url,omitempty"`
+	FirstSeenAt          time.Time     `json:"first_seen_at"`
+	LastSeenAt           time.Time     `json:"last_seen_at"`
+	CurrentVersion       int           `json:"current_version"`
+	SentimentUpdatedAt   *time.Time    `json:"-"`
+	OpportunityUpdatedAt *time.Time    `json:"-"`
+	CreatedAt            time.Time     `json:"created_at"`
+	UpdatedAt            time.Time     `json:"updated_at"`
 }
 
 // EventItem links a source item to an event with clustering metadata.
@@ -255,6 +270,7 @@ type SourceHealth struct {
 	ItemsPerRun           *float64   `json:"items_per_run"`
 	LastError             *string    `json:"last_error"`
 	ScheduleSeconds       int        `json:"schedule_seconds"`
+	EventCount            int        `json:"event_count"`
 	TermsURL              *string    `json:"terms_url"`
 	AttributionRequired   bool       `json:"attribution_required"`
 	RedistributionAllowed *bool      `json:"redistribution_allowed"`

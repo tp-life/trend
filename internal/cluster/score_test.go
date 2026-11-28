@@ -100,3 +100,30 @@ func TestUnknownFeaturesAreNeutralNotProof(t *testing.T) {
 		t.Fatalf("unknown categorical features should be neutral: %s", b.Explain())
 	}
 }
+
+func TestChineseCrossOutletHeadlineClustersAuto(t *testing.T) {
+	now := time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)
+	published := now.Add(-30 * time.Minute)
+	titleA := "个人认购大额存单起点调整为10万元"
+	titleB := "央行发布大额存单管理办法征求意见稿，个人认购大额存单起点调整为10万元"
+	tokA := normalize.Tokenize(titleA)
+	kwA := normalize.Keywords(titleA, tokA, 8)
+	tokB := normalize.Tokenize(titleB)
+	kwB := normalize.Keywords(titleB, tokB, 8)
+	entsA := normalize.ExtractEntities(titleA)
+	entsB := normalize.ExtractEntities(titleB)
+	entNamesB := make([]string, 0, len(entsB))
+	for _, e := range entsB {
+		entNamesB = append(entNamesB, e.Name)
+	}
+	b := Score(ItemFeatures{
+		Title: titleA, Tokens: tokA, Keywords: kwA, Entities: entsA,
+		PublishedAt: &published, CollectedAt: now,
+	}, EventFeatures{
+		Title: titleB, Keywords: kwB, Entities: entNamesB,
+		LastSeenAt: now, TextSimilarity: 0.45, KeywordOverlap: 4,
+	})
+	if b.Decision != DecisionAuto {
+		t.Fatalf("expected Chinese cross-outlet headlines to auto-cluster, got %s (%s)", b.Decision, b.Explain())
+	}
+}

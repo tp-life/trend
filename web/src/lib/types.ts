@@ -1,5 +1,11 @@
 export type EventStatus = 'discovered' | 'rising' | 'peak' | 'declining' | 'archived'
 
+export interface EventSource {
+  code: string
+  name: string
+  count: number
+}
+
 export interface RadarEvent {
   id: string
   title: string
@@ -18,6 +24,8 @@ export interface RadarEvent {
   anomaly_score: number | null
   source_count: number
   item_count: number
+  sources?: EventSource[]
+  primary_url?: string | null
   first_seen_at: string
   last_seen_at: string
   current_version: number
@@ -127,6 +135,12 @@ export interface Source {
   rate_limit_policy: string | null
   enabled: boolean
   schedule_seconds: number
+  schedule_type: 'interval' | 'daily_times' | 'cron' | string
+  schedule_cron: string | null
+  schedule_times: string[]
+  schedule_timezone: string
+  active_window_start: string | null
+  active_window_end: string | null
   config: Record<string, unknown>
   next_run_at: string | null
   last_attempt_at: string | null
@@ -156,6 +170,7 @@ export interface SourceHealth {
   items_per_run: number | null
   last_error: string | null
   schedule_seconds: number
+  event_count?: number
   terms_url: string | null
   attribution_required: boolean
   redistribution_allowed: boolean | null
@@ -268,4 +283,24 @@ export interface Config {
   apiBase: string
   apiKey: string
   adminKey: string
+}
+
+export interface BrowserStatus {
+  available: boolean
+  mode: 'remote_cdp' | 'local_binary' | 'unavailable' | string
+  target: string
+  headless: boolean
+  max_concurrency: number
+  timeout_seconds: number
+  message: string
+}
+
+export interface SystemRuntime {
+  browser: BrowserStatus
+  default_timezone: string
+  worker_count: number
+  presets: string[]
+  headless_sources: number
+  headless_enabled: number
+  server_time_utc: string
 }

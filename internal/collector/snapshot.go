@@ -65,7 +65,7 @@ func (s *Snapshotter) run(ctx context.Context) (int, error) {
 			})
 		}
 		result := trend.Compute(trend.Input{
-			EventID: in.Event.ID, EventStatus: in.Event.Status,
+			EventID: in.Event.ID, Title: in.Event.Title, EventStatus: in.Event.Status,
 			FirstSeenAt: in.Event.FirstSeenAt, LastSeenAt: in.Event.LastSeenAt,
 			Now: now, Items: items, History: history,
 			EnabledSources: in.EnabledSources, HealthySources: in.HealthySources,
@@ -120,7 +120,7 @@ func (s *Snapshotter) SnapshotEvent(ctx context.Context, eventID uuid.UUID) erro
 		})
 	}
 	result := trend.Compute(trend.Input{
-		EventID: in.Event.ID, EventStatus: in.Event.Status,
+		EventID: in.Event.ID, Title: in.Event.Title, EventStatus: in.Event.Status,
 		FirstSeenAt: in.Event.FirstSeenAt, LastSeenAt: in.Event.LastSeenAt,
 		Now: now, Items: items, History: history,
 		EnabledSources: in.EnabledSources, HealthySources: in.HealthySources,

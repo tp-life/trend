@@ -97,15 +97,15 @@ func (s *Store) FindCandidates(ctx context.Context, title string, keywords, enti
 		FROM events e
 		LEFT JOIN ent ON ent.event_id=e.id
 		WHERE e.status <> 'archived'
-		  AND e.last_seen_at > now() - interval '14 days'
+		  AND e.last_seen_at > now() - interval '7 days'
 		  AND (
 		    similarity(e.title, $1) > 0.08
 		    OR COALESCE(ent.overlap, 0) > 0
 		    OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(e.keywords) kw
 		               WHERE lower(kw) = ANY($2::text[]))
 		  )
-		ORDER BY text_sim DESC, kw_overlap DESC, ent_overlap DESC
-		LIMIT 25`, title, kw, ents)
+		ORDER BY ent_overlap DESC, kw_overlap DESC, text_sim DESC
+		LIMIT 40`, title, kw, ents)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,10 @@ func (s *Store) ListEvents(ctx context.Context, f ListEventsFilter) ([]domain.Ev
 	}
 	if f.Query != "" {
 		p := add("%" + f.Query + "%")
-		where = append(where, "(e.title ILIKE "+p+" OR COALESCE(e.summary,'') ILIKE "+p+")")
+		where = append(where, `(e.title ILIKE `+p+` OR COALESCE(e.summary,'') ILIKE `+p+` OR EXISTS (
+		  SELECT 1 FROM event_items ei JOIN source_items si ON si.id=ei.source_item_id
+		  JOIN sources s ON s.id=si.source_id
+		  WHERE ei.event_id=e.id AND (s.name ILIKE `+p+` OR s.code ILIKE `+p+`)))`)
 	}
 	if f.Since != nil {
 		where = append(where, "e.last_seen_at >= "+add(*f.Since))
@@ -418,11 +421,29 @@ func (s *Store) ListEvents(ctx context.Context, f ListEventsFilter) ([]domain.Ev
 		  OR e.source_count >= 2
 		  OR e.trend_label IN ('rising', 'peak')
 		  OR COALESCE(e.hot_score, 0) >= `+add(f.RadarMinHot)+`)`)
+		// Encyclopedia-only single-source entries (Wikipedia Pageviews without
+		// corroboration from news or hot-list sources) stay in Latest, not Radar.
+		where = append(where, `NOT (e.source_count <= 1 AND EXISTS (
+		  SELECT 1 FROM event_items ei JOIN source_items si ON si.id=ei.source_item_id
+		  JOIN sources s ON s.id=si.source_id WHERE ei.event_id=e.id AND s.code='wikipedia'))`)
 	}
 	if f.Source != "" {
-		where = append(where, `EXISTS (
-		  SELECT 1 FROM event_items ei JOIN source_items si ON si.id=ei.source_item_id
-		  JOIN sources s ON s.id=si.source_id WHERE ei.event_id=e.id AND s.code=`+add(f.Source)+`)`)
+		rawCodes := strings.Split(f.Source, ",")
+		codes := make([]string, 0, len(rawCodes))
+		for _, c := range rawCodes {
+			if c = strings.TrimSpace(c); c != "" {
+				codes = append(codes, c)
+			}
+		}
+		if len(codes) == 1 {
+			where = append(where, `EXISTS (
+			  SELECT 1 FROM event_items ei JOIN source_items si ON si.id=ei.source_item_id
+			  JOIN sources s ON s.id=si.source_id WHERE ei.event_id=e.id AND s.code=`+add(codes[0])+`)`)
+		} else if len(codes) > 1 {
+			where = append(where, `EXISTS (
+			  SELECT 1 FROM event_items ei JOIN source_items si ON si.id=ei.source_item_id
+			  JOIN sources s ON s.id=si.source_id WHERE ei.event_id=e.id AND s.code = ANY(`+add(codes)+`::text[]))`)
+		}
 	}
 
 	var order, cursorCond string
@@ -523,7 +544,59 @@ func (s *Store) ListEvents(ctx context.Context, f ListEventsFilter) ([]domain.Ev
 			next = encodeCursor(last.LastSeenAt.UTC().Format(time.RFC3339Nano), last.ID.String())
 		}
 	}
+	if len(out) > 0 {
+		if err := s.hydrateEventSources(ctx, out); err != nil {
+			return nil, "", err
+		}
+	}
 	return out, next, nil
+}
+
+// hydrateEventSources attaches source attributions and a primary link to a
+// batch of events in a single query so event cards and dashboards can display
+// where each hotspot came from without N+1 queries.
+func (s *Store) hydrateEventSources(ctx context.Context, events []domain.Event) error {
+	ids := make([]uuid.UUID, len(events))
+	idx := make(map[uuid.UUID]int, len(events))
+	for i := range events {
+		ids[i] = events[i].ID
+		idx[events[i].ID] = i
+		events[i].Sources = []domain.EventSource{}
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT ei.event_id, s.code, s.name, count(*)::int AS cnt,
+		       (array_agg(si.url ORDER BY COALESCE(si.published_at, si.collected_at) DESC)
+		         FILTER (WHERE si.url IS NOT NULL AND si.url <> ''))[1] AS primary_url
+		FROM event_items ei
+		JOIN source_items si ON si.id = ei.source_item_id
+		JOIN sources s ON s.id = si.source_id
+		WHERE ei.event_id = ANY($1)
+		GROUP BY ei.event_id, s.code, s.name
+		ORDER BY cnt DESC, s.code ASC`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var eventID uuid.UUID
+		var code, name string
+		var cnt int
+		var primaryURL *string
+		if err := rows.Scan(&eventID, &code, &name, &cnt, &primaryURL); err != nil {
+			return err
+		}
+		if pos, ok := idx[eventID]; ok {
+			events[pos].Sources = append(events[pos].Sources, domain.EventSource{
+				Code:  code,
+				Name:  name,
+				Count: cnt,
+			})
+			if events[pos].PrimaryURL == nil && primaryURL != nil && *primaryURL != "" {
+				events[pos].PrimaryURL = primaryURL
+			}
+		}
+	}
+	return rows.Err()
 }
 
 func coalesceF(v *float64) float64 {

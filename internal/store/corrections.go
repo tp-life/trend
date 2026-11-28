@@ -81,6 +81,24 @@ func mergeEventsTx(ctx context.Context, tx pgx.Tx, sourceID, targetID uuid.UUID,
 	if err != nil {
 		return nil, err
 	}
+	// Preserve evidence and human-triaged opportunities from the merged event
+	// before deleting it (otherwise ON DELETE CASCADE / SET NULL would drop them).
+	_, err = tx.Exec(ctx, `
+		UPDATE event_evidence ev SET event_id=$1
+		WHERE ev.event_id=$2
+		  AND (ev.source_item_id IS NULL OR NOT EXISTS (
+		    SELECT 1 FROM event_evidence t
+		    WHERE t.event_id=$1 AND t.source_item_id=ev.source_item_id AND t.evidence_type=ev.evidence_type
+		  ))`, targetID, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE opportunities SET event_id=$1, updated_at=now()
+		WHERE event_id=$2 AND status <> 'hypothesis'`, targetID, sourceID)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM events WHERE id=$1`, sourceID); err != nil {
 		return nil, err
 	}
@@ -90,10 +108,11 @@ func mergeEventsTx(ctx context.Context, tx pgx.Tx, sourceID, targetID uuid.UUID,
 		  keywords=$2,
 		  summary=COALESCE(summary,$3),
 		  confidence=GREATEST(COALESCE(confidence,0), COALESCE($4,0)),
+		  first_seen_at=LEAST(first_seen_at,$6),
 		  last_seen_at=GREATEST(last_seen_at,$5),
 		  current_version=current_version+1,
 		  updated_at=now()
-		WHERE id=$1`, targetID, string(jsonBytes(keywords)), source.Summary, source.Confidence, source.LastSeenAt)
+		WHERE id=$1`, targetID, string(jsonBytes(keywords)), source.Summary, source.Confidence, source.LastSeenAt, source.FirstSeenAt)
 	if err != nil {
 		return nil, err
 	}

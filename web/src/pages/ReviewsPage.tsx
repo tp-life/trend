@@ -55,7 +55,7 @@ export function ReviewsPage() {
       <div className="alert info">
         <span className="icon">i</span>
         <span>
-          灰区阈值：0.55 ≤ score &lt; 0.72；地点/动作冲突会强制按新事件处理。批准/拒绝需要管理员密钥。
+          灰区阈值：0.52 ≤ score &lt; 0.66；地点/动作冲突会强制按新事件处理。批准/拒绝需要管理员密钥。
           错误合并会污染趋势、情感和机会分析，因此低置信度时宁可不合并。
         </span>
       </div>

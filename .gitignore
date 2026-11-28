@@ -1,6 +1,6 @@
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.log
 .DS_Store
 bin/
@@ -8,8 +8,5 @@ coverage.out
 web/node_modules/
 web/dist/
 web/.vite/
-
 *.tsbuildinfo
-
-.env.native
 .run/

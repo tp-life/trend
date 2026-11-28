@@ -8,8 +8,10 @@ import type {
   Report,
   ReportsResponse,
   ReviewsResponse,
+  Source,
   SourceRun,
   SourcesResponse,
+  SystemRuntime,
   TimelineResponse,
 } from './types'
 
@@ -36,8 +38,12 @@ export class ApiError extends Error {
 }
 
 export function getConfig(): Config {
+  let rawBase = (localStorage.getItem(STORAGE.apiBase) || import.meta.env.VITE_API_BASE || '/api/v1').trim()
+  if (rawBase === '/api' || rawBase === '/api/') {
+    rawBase = '/api/v1'
+  }
   return {
-    apiBase: localStorage.getItem(STORAGE.apiBase) || import.meta.env.VITE_API_BASE || '/api/v1',
+    apiBase: rawBase,
     apiKey: localStorage.getItem(STORAGE.apiKey) || '',
     adminKey: localStorage.getItem(STORAGE.adminKey) || '',
   }
@@ -196,24 +202,62 @@ export const api = {
 
   report: (id: string, signal?: AbortSignal) => request<Report>(`/reports/${id}`, { signal }),
 
-  generateReport: (reportType: 'daily' | 'weekly' | 'industry' | 'opportunity', topic?: string) =>
+  generateReport: (
+    reportType: 'daily' | 'weekly' | 'industry' | 'opportunity',
+    topic?: string,
+    force = false,
+  ) =>
     request<{ status: string }>('/reports/generate', {
       admin: true,
       method: 'POST',
-      body: { report_type: reportType, topic: topic || '' },
+      body: { report_type: reportType, topic: topic || '', force },
     }),
 
   sources: (signal?: AbortSignal) => request<SourcesResponse>('/sources', { signal }),
 
+  runtime: (signal?: AbortSignal) => request<SystemRuntime>('/system/runtime', { signal }),
+
   runs: (code: string, signal?: AbortSignal) =>
     request<{ data: SourceRun[] }>(`/sources/${encodeURIComponent(code)}/runs`, { signal }),
 
+  createSource: (payload: Record<string, unknown>) =>
+    request<Source>('/sources', {
+      admin: true,
+      method: 'POST',
+      body: payload,
+    }),
+
   patchSource: (code: string, patch: Record<string, unknown>) =>
-    request<unknown>(`/sources/${encodeURIComponent(code)}`, {
+    request<Source>(`/sources/${encodeURIComponent(code)}`, {
       admin: true,
       method: 'PATCH',
       body: patch,
     }),
+
+  deleteSource: (code: string) =>
+    request<{ status: string; code: string }>(`/sources/${encodeURIComponent(code)}`, {
+      admin: true,
+      method: 'DELETE',
+    }),
+
+  triggerSourceRun: (code: string) =>
+    request<{ status: string; created: boolean; code: string }>(
+      `/sources/${encodeURIComponent(code)}/run`,
+      {
+        admin: true,
+        method: 'POST',
+      },
+    ),
+
+  batchScheduleSources: (payload: Record<string, unknown>) =>
+    request<{ updated: number; scope: string; description: string; next_run_at: string }>(
+      '/sources/schedule/batch',
+      {
+        admin: true,
+        method: 'POST',
+        body: payload,
+      },
+    ),
 
   adminCheck: () =>
     request<{ ok: boolean; actor: string }>('/admin/check', { admin: true }),

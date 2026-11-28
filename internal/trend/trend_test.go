@@ -154,3 +154,99 @@ func TestArchivedWhenStale(t *testing.T) {
 		t.Fatalf("expected archived, got %s", res.Status)
 	}
 }
+
+func TestWikipediaStandaloneCappedBelowRadarThreshold(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	in := Input{
+		Title:          "陈吉宁",
+		EventStatus:    "discovered",
+		FirstSeenAt:    now.Add(-1 * time.Hour),
+		LastSeenAt:     now,
+		Now:            now,
+		EnabledSources: []string{"wikipedia", "hackernews", "github"},
+		HealthySources: map[string]bool{"wikipedia": true, "hackernews": true, "github": true},
+		Items: []Item{
+			{SourceCode: "wikipedia", CollectedAt: now, Normalized: f(1.0)},
+		},
+	}
+	res := Compute(in)
+	if res.HotScore == nil {
+		t.Fatal("expected hot score")
+	}
+	if *res.HotScore >= 0.45 {
+		t.Fatalf("standalone wikipedia entry should stay below radar threshold 0.45, got %.3f", *res.HotScore)
+	}
+}
+
+func TestBareEntityTitleDampenedForSingleNonHotlistSource(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	base := Input{
+		Title:          "某人物词条",
+		EventStatus:    "discovered",
+		FirstSeenAt:    now.Add(-1 * time.Hour),
+		LastSeenAt:     now,
+		Now:            now,
+		EnabledSources: []string{"rss", "github"},
+		HealthySources: map[string]bool{"rss": true, "github": true},
+		Items:          []Item{{SourceCode: "rss", CollectedAt: now, Normalized: f(1.0)}},
+	}
+	bare := base
+	bare.Title = "明宣宗"
+	resFull := Compute(base)
+	resBare := Compute(bare)
+	if resBare.HotScore == nil || resFull.HotScore == nil {
+		t.Fatal("expected hot scores")
+	}
+	if *resBare.HotScore >= *resFull.HotScore {
+		t.Fatalf("bare entity title (%.3f) should be dampened below full title (%.3f)", *resBare.HotScore, *resFull.HotScore)
+	}
+}
+
+func TestMultiSourceConsensusOutranksSingleSource(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	single := Input{
+		Title:          "某平台单来源热搜",
+		EventStatus:    "discovered",
+		FirstSeenAt:    now.Add(-30 * time.Minute),
+		LastSeenAt:     now,
+		Now:            now,
+		EnabledSources: []string{"weibo", "baidu_hot", "36kr", "hackernews"},
+		HealthySources: map[string]bool{"weibo": true, "baidu_hot": true, "36kr": true, "hackernews": true},
+		Items:          []Item{{SourceCode: "hackernews", CollectedAt: now, Normalized: f(1.0), Metrics: map[string]float64{"score": 500, "comments": 300}}},
+	}
+	multi := single
+	multi.Title = "央行调整大额存单起点"
+	multi.Items = []Item{
+		{SourceCode: "baidu_hot", CollectedAt: now, Normalized: f(0.8)},
+		{SourceCode: "36kr", CollectedAt: now, Normalized: f(0.8)},
+	}
+	rSingle := Compute(single)
+	rMulti := Compute(multi)
+	if *rMulti.HotScore <= *rSingle.HotScore {
+		t.Fatalf("2-source consensus (%.3f) must outrank 1-source item with comments (%.3f)", *rMulti.HotScore, *rSingle.HotScore)
+	}
+}
+
+func TestBreakingNewsOutranksStaleNews(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	fresh := Input{
+		Title:          "突发财经要闻",
+		EventStatus:    "discovered",
+		FirstSeenAt:    now.Add(-15 * time.Minute),
+		LastSeenAt:     now.Add(-15 * time.Minute),
+		Now:            now,
+		EnabledSources: []string{"36kr", "cnbc"},
+		HealthySources: map[string]bool{"36kr": true, "cnbc": true},
+		Items:          []Item{{SourceCode: "36kr", CollectedAt: now.Add(-15 * time.Minute), Normalized: f(0.8)}},
+	}
+	stale := fresh
+	stale.FirstSeenAt = now.Add(-24 * time.Hour)
+	stale.LastSeenAt = now.Add(-24 * time.Hour)
+	stale.Items = []Item{{SourceCode: "36kr", CollectedAt: now.Add(-24 * time.Hour), Normalized: f(0.8)}}
+
+	rFresh := Compute(fresh)
+	rStale := Compute(stale)
+	if *rFresh.HotScore <= *rStale.HotScore {
+		t.Fatalf("fresh news (%.3f) must outrank 24h-old news (%.3f)", *rFresh.HotScore, *rStale.HotScore)
+	}
+}

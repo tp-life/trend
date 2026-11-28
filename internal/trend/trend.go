@@ -7,7 +7,9 @@ package trend
 import (
 	"math"
 	"sort"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 )
@@ -36,6 +38,7 @@ type Snapshot struct {
 // Input is one event's computation input.
 type Input struct {
 	EventID        uuid.UUID
+	Title          string
 	EventStatus    string
 	FirstSeenAt    time.Time
 	LastSeenAt     time.Time
@@ -66,11 +69,10 @@ type Result struct {
 }
 
 const (
+	weightCrossSource = 0.32
 	weightAttention   = 0.30
-	weightGrowth      = 0.25
-	weightCoverage    = 0.20
-	weightInteraction = 0.15
-	weightPersistence = 0.10
+	weightFreshness   = 0.23
+	weightGrowth      = 0.15
 )
 
 // Compute evaluates one event. It never returns a negative growth when source
@@ -132,30 +134,31 @@ func Compute(in Input) Result {
 		res.DataQuality = "partial"
 	}
 
-	coverageScore := 0.0
-	if len(in.EnabledSources) > 0 {
-		coverageScore = clamp01(float64(len(sourceCounts)) / float64(len(in.EnabledSources)))
-	} else if res.SourceCount > 0 {
-		coverageScore = clamp01(float64(res.SourceCount) / 4.0)
-	}
+	// Cross-source consensus is the strongest platform-neutral hotspot signal:
+	// an event covered by 2+ independent news/hotlist sources outranks single-
+	// source items regardless of platform-specific metrics.
+	crossSourceScore := crossSourceStrength(res.SourceCount, res.ItemCount)
 
-	// Attention and interaction only use within-source normalized scores.
+	// Within-source normalized attention (percentile within each source's own
+	// rank/score distribution). No platform-specific interaction bonus is added
+	// so social/community sources with comment counts cannot systematically drown
+	// out mainstream news outlets or hot-search boards.
 	attention, attentionOK := avgNormalized(in.Items, func(it Item) bool { return it.Normalized != nil })
-	interaction, interactionOK := avgNormalized(in.Items, func(it Item) bool {
-		if it.Normalized == nil || it.Metrics == nil {
-			return false
-		}
-		_, comments := it.Metrics["comments"]
-		_, forks := it.Metrics["forks"]
-		_, replies := it.Metrics["replies"]
-		return comments || forks || replies
-	})
 
-	firstSeen := in.FirstSeenAt
-	if firstSeen.IsZero() {
-		firstSeen = now
+	// Recency / freshness rewards breaking news instead of penalizing it:
+	// fresh events (0-2h) score near 1.0 and naturally decay over 24-48h.
+	refTime := in.LastSeenAt
+	if latestCollected.After(refTime) {
+		refTime = latestCollected
 	}
-	persistence := clamp01(now.Sub(firstSeen).Hours() / 24.0)
+	if refTime.IsZero() {
+		refTime = now
+	}
+	ageHours := now.Sub(refTime).Hours()
+	if ageHours < 0 {
+		ageHours = 0
+	}
+	freshnessScore := clamp01(math.Exp(-ageHours / 24.0))
 
 	// Growth is only computed from a previous complete snapshot.
 	var previous *Snapshot
@@ -164,11 +167,6 @@ func Compute(in Input) Result {
 	}
 	growthOK := false
 	if res.DataQuality == "complete" && previous != nil && previous.HotScore != nil && previous.DataQuality == "complete" {
-		prev := *previous.HotScore
-		cur := 0.0
-		// Current heat is computed below; defer growth until then.
-		_ = prev
-		_ = cur
 		growthOK = true
 	}
 
@@ -177,13 +175,10 @@ func Compute(in Input) Result {
 		value  float64
 		ok     bool
 	}{
+		{weightCrossSource, crossSourceScore, true},
 		{weightAttention, attention, attentionOK},
-		{weightCoverage, coverageScore, true},
-		{weightInteraction, interaction, interactionOK},
-		{weightPersistence, persistence, true},
+		{weightFreshness, freshnessScore, true},
 	}
-	// Growth is a component of heat when available (first snapshot: excluded
-	// and the weights are renormalized, per design).
 	if growthOK {
 		components = append(components, struct {
 			weight float64
@@ -228,7 +223,33 @@ func Compute(in Input) Result {
 	}
 
 	var growth, acceleration *float64
-	baseHot := hot(nil)
+	applyQuality := func(raw *float64) *float64 {
+		if raw == nil {
+			return nil
+		}
+		v := *raw
+		// Standalone encyclopedia traffic (Wikipedia Pageviews without
+		// corroboration from any news or hot-list source) is a reference signal,
+		// not a standalone breaking hotspot.
+		if res.SourceCount == 1 && sourceCounts["wikipedia"] > 0 {
+			if v > 0.34 {
+				v = 0.34
+			}
+		} else if res.SourceCount == 1 && res.ItemCount == 1 && !isHotlistSourceMap(sourceCounts) && isBareEntityTitle(in.Title) {
+			// Dampen bare 2-4 CJK character person/term headwords from non-hotlist
+			// sources when there is no cross-source corroboration.
+			v *= 0.55
+		}
+		if !in.LastSeenAt.IsZero() {
+			if ageHours := now.Sub(in.LastSeenAt).Hours(); ageHours > 36 {
+				v *= math.Exp(-(ageHours - 36) / 48.0)
+			}
+		}
+		v = clamp01(v)
+		return &v
+	}
+
+	baseHot := applyQuality(hot(nil))
 	res.RawHeat = baseHot
 	if growthOK && baseHot != nil {
 		prevRaw := previous.HotScore
@@ -244,7 +265,7 @@ func Compute(in Input) Result {
 	}
 	res.Growth = growth
 	res.Acceleration = acceleration
-	res.HotScore = hot(growth)
+	res.HotScore = applyQuality(hot(growth))
 
 	// Anomaly detection uses item counts; robust z requires enough history.
 	res.AnomalyScore = robustZ(historyValues(history), res.ItemCount)
@@ -265,7 +286,7 @@ func Compute(in Input) Result {
 
 	// Trend score needs growth and at least two historical points.
 	if len(history) >= 1 && growth != nil {
-		trendScore := 0.65*clamp01(0.5+(*growth)/2) + 0.15*coverageScore
+		trendScore := 0.65*clamp01(0.5+(*growth)/2) + 0.15*crossSourceScore
 		if res.AnomalyScore != nil {
 			trendScore += 0.20 * clamp01(math.Max(*res.AnomalyScore, 0)/3)
 		} else {
@@ -301,9 +322,29 @@ func Compute(in Input) Result {
 		res.Status = "archived"
 	}
 	res.Coverage = coverageMap(in, sourceCounts, unhealthy, res, map[string]bool{
-		"attention": attentionOK, "interaction": interactionOK,
+		"attention": attentionOK, "freshness": true, "cross_source": true,
 	})
 	return res
+}
+
+func crossSourceStrength(sourceCount, itemCount int) float64 {
+	var base float64
+	switch {
+	case sourceCount <= 0:
+		base = 0
+	case sourceCount == 1:
+		base = 0.22
+	case sourceCount == 2:
+		base = 0.68
+	case sourceCount == 3:
+		base = 0.86
+	default:
+		base = 1.0
+	}
+	if itemCount >= 2 {
+		base += 0.06
+	}
+	return clamp01(base)
 }
 
 func avgNormalized(items []Item, filter func(Item) bool) (float64, bool) {
@@ -373,6 +414,36 @@ func percentile(sorted []float64, p float64) float64 {
 
 func clamp01(v float64) float64 {
 	return math.Max(0, math.Min(1, v))
+}
+
+func isHotlistSourceMap(counts map[string]int) bool {
+	for code := range counts {
+		switch code {
+		case "weibo", "baidu_hot", "zhihu", "douyin", "xiaohongshu",
+			"weibo_socialtoai", "zhihu_socialtoai", "douyin_socialtoai", "xiaohongshu_socialtoai":
+			return true
+		}
+	}
+	return false
+}
+
+// isBareEntityTitle detects short standalone encyclopedia/person-name entries
+// (e.g. "陈吉宁", "明宣宗", "蔡英文", "黎曼猜想") that lack event context.
+func isBareEntityTitle(title string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	runes := []rune(t)
+	if len(runes) < 2 || len(runes) > 4 {
+		return false
+	}
+	for _, r := range runes {
+		if !unicode.Is(unicode.Han, r) && r != '·' && r != '・' {
+			return false
+		}
+	}
+	return true
 }
 
 func coverageMap(in Input, counts map[string]int, unhealthy []string, res Result, available map[string]bool) map[string]any {

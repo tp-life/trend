@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tping/trendradar/internal/browser"
 	"github.com/tping/trendradar/internal/config"
 	"github.com/tping/trendradar/internal/connectors"
 	"github.com/tping/trendradar/internal/domain"
@@ -27,17 +28,31 @@ var ErrNotAuthorized = errors.New("source is not authorized for automated collec
 
 // Runner executes one source collection run.
 type Runner struct {
-	store       *store.Store
-	registry    connectors.Registry
-	cfg         config.Config
-	log         *slog.Logger
-	processor   *Processor
-	snapshotter *Snapshotter
+	store         *store.Store
+	registry      connectors.Registry
+	cfg           config.Config
+	log           *slog.Logger
+	processor     *Processor
+	snapshotter   *Snapshotter
+	browserClient browser.Fetcher
 }
 
-// NewRunner wires a collection runner.
+// NewRunner wires a collection runner with a shared bounded headless browser client.
 func NewRunner(st *store.Store, registry connectors.Registry, cfg config.Config, log *slog.Logger, processor *Processor, snapshotter *Snapshotter) *Runner {
-	return &Runner{store: st, registry: registry, cfg: cfg, log: log, processor: processor, snapshotter: snapshotter}
+	bc := browser.NewClient(browser.Config{
+		ExecPath:          cfg.BrowserPath,
+		WSURL:             cfg.BrowserWSURL,
+		Headless:          cfg.BrowserHeadless,
+		Timeout:           cfg.BrowserTimeout,
+		MaxConcurrency:    cfg.BrowserMaxConcurrency,
+		UserAgent:         cfg.BrowserUserAgent,
+		ProxyURL:          cfg.ProxyURL,
+		DefaultProfileDir: cfg.BrowserProfileDir,
+	})
+	return &Runner{
+		store: st, registry: registry, cfg: cfg, log: log,
+		processor: processor, snapshotter: snapshotter, browserClient: bc,
+	}
 }
 
 // RunSource performs fetch -> normalize -> upsert -> cluster -> enrich ->
@@ -62,6 +77,7 @@ func (r *Runner) RunSource(ctx context.Context, src domain.Source) error {
 
 	connector, err := r.registry.Build(src.Code, source.Config{
 		SourceCode:        src.Code,
+		AccessMethod:      src.AccessMethod,
 		ConfigJSON:        src.Config,
 		UserAgent:         r.cfg.UserAgent,
 		GitHubToken:       r.cfg.GitHubToken,
@@ -73,6 +89,17 @@ func (r *Runner) RunSource(ctx context.Context, src domain.Source) error {
 		ZhihuAccessSecret: r.cfg.ZhihuAccessSecret,
 		SocialToAIAPIKey:  r.cfg.SocialToAIAPIKey,
 		FallbackRSSFeeds:  r.cfg.RSSFeeds,
+		Browser: browser.Config{
+			ExecPath:          r.cfg.BrowserPath,
+			WSURL:             r.cfg.BrowserWSURL,
+			Headless:          r.cfg.BrowserHeadless,
+			Timeout:           r.cfg.BrowserTimeout,
+			MaxConcurrency:    r.cfg.BrowserMaxConcurrency,
+			UserAgent:         r.cfg.BrowserUserAgent,
+			ProxyURL:          r.cfg.ProxyURL,
+			DefaultProfileDir: r.cfg.BrowserProfileDir,
+		},
+		BrowserFetcher: r.browserClient,
 	})
 	if err != nil {
 		r.finishFailure(ctx, runID, src, start, source.ErrInvalidConfig, err)
@@ -83,7 +110,11 @@ func (r *Runner) RunSource(ctx context.Context, src domain.Source) error {
 	if len(src.Cursor) > 0 {
 		_ = json.Unmarshal(src.Cursor, &cursor)
 	}
-	fetchCtx, cancel := context.WithTimeout(ctx, r.cfg.SourceTimeout)
+	fetchTimeout := r.cfg.SourceTimeout
+	if src.AccessMethod == "headless_browser" && r.cfg.BrowserTimeout+15*time.Second > fetchTimeout {
+		fetchTimeout = r.cfg.BrowserTimeout + 15*time.Second
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	fetch, fetchErr := connector.Fetch(fetchCtx, cursor)
 	cancel()
 	if fetchErr != nil {
@@ -126,6 +157,13 @@ func (r *Runner) RunSource(ctx context.Context, src domain.Source) error {
 		if strings.TrimSpace(it.Title) == "" {
 			warnings = append(warnings, "skipped item with empty title")
 			errCount++
+			continue
+		}
+		summaryText := ""
+		if it.Summary != nil {
+			summaryText = *it.Summary
+		}
+		if skip, _ := normalize.ShouldFilterNoise(src.Code, it.Title, summaryText); skip {
 			continue
 		}
 		itemID, wasInserted, err := r.store.UpsertItem(ctx, src.ID, it)
@@ -175,7 +213,10 @@ func (r *Runner) RunSource(ctx context.Context, src domain.Source) error {
 	if len(warnings) > 0 {
 		errMsg = strings.Join(warnings[:minInt(len(warnings), 3)], "; ")
 	}
-	next := start.Add(interval)
+	next, schedErr := store.ScheduleSpecFor(src).NextRun(start)
+	if schedErr != nil {
+		next = start.Add(interval)
+	}
 	if err := r.store.FinishRun(ctx, runID, src.ID, store.RunFinish{
 		Status: status, Fetched: len(fetch.Items), Inserted: inserted, Updated: updated,
 		Errors: errCount, LatencyMS: time.Since(start).Milliseconds(),

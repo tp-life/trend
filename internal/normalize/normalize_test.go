@@ -183,3 +183,18 @@ func TestExtractActionsAvoidsSubstringFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestShouldFilterNoise(t *testing.T) {
+	if skip, _ := ShouldFilterNoise("ithome", "【好价】某品牌耳机领券立减200元到手价199元包邮", ""); !skip {
+		t.Fatal("expected promo/coupon post to be filtered")
+	}
+	if skip, _ := ShouldFilterNoise("rss", "明宣宗", ""); !skip {
+		t.Fatal("expected bare encyclopedia person entry without summary to be filtered")
+	}
+	if skip, _ := ShouldFilterNoise("36kr", "央行发布大额存单管理办法征求意见稿", "个人认购起点拟调整"); skip {
+		t.Fatal("real news headline must not be filtered")
+	}
+	if got := DetectCategory("A股午后快速反弹，创业板指涨超11%，央行宣布新举措"); got != "finance" {
+		t.Fatalf("expected finance category, got %s", got)
+	}
+}

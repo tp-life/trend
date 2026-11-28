@@ -72,7 +72,11 @@ func (w *Worker) schedulerLoop(ctx context.Context) {
 // reports. It is exported indirectly through tests via ScheduleOnce.
 func (w *Worker) scheduleTick(ctx context.Context) {
 	now := time.Now().UTC()
-	if recovered, err := w.store.RecoverStaleJobs(ctx, 15*time.Minute); err != nil {
+	staleAfter := w.cfg.JobTimeout + time.Minute
+	if staleAfter < 3*time.Minute {
+		staleAfter = 3 * time.Minute
+	}
+	if recovered, err := w.store.RecoverStaleJobs(ctx, staleAfter); err != nil {
 		w.log.Warn("recover stale jobs failed", "error", err)
 	} else if recovered > 0 {
 		w.log.Warn("recovered stale jobs", "count", recovered)
@@ -83,17 +87,21 @@ func (w *Worker) scheduleTick(ctx context.Context) {
 		w.log.Error("load due sources failed", "error", err)
 	} else {
 		for _, src := range due {
-			interval := time.Duration(src.ScheduleSeconds) * time.Second
-			if interval < time.Minute {
-				interval = time.Minute
+			next, schedErr := store.ScheduleSpecFor(src).NextRun(now)
+			if schedErr != nil {
+				interval := time.Duration(src.ScheduleSeconds) * time.Second
+				if interval < time.Minute {
+					interval = time.Minute
+				}
+				next = now.Add(interval)
 			}
-			created, err := w.store.EnsureSourceJob(ctx, src.ID, interval)
+			created, err := w.store.EnsureSourceJob(ctx, src.ID, next, w.cfg.MaxJobAttempts)
 			if err != nil {
 				w.log.Error("enqueue source job failed", "source", src.Code, "error", err)
 				continue
 			}
 			if created {
-				w.log.Debug("enqueued collection job", "source", src.Code)
+				w.log.Debug("enqueued collection job", "source", src.Code, "next_run_at", next)
 			}
 		}
 	}
@@ -113,7 +121,7 @@ func (w *Worker) ensureReports(ctx context.Context, now time.Time) {
 	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	start := end.Add(-24 * time.Hour)
 	if exists, err := w.store.HasReportForPeriod(ctx, "daily", "", start); err == nil && !exists {
-		if created, err := w.store.EnsureReportJob(ctx, "daily", "", start, end); err != nil {
+		if created, err := w.store.EnsureReportJob(ctx, "daily", "", start, end, false); err != nil {
 			w.log.Error("enqueue daily report failed", "error", err)
 		} else if created {
 			w.log.Info("enqueued daily report", "period_start", start)
@@ -122,7 +130,7 @@ func (w *Worker) ensureReports(ctx context.Context, now time.Time) {
 	if now.Weekday() == time.Monday {
 		wstart := end.Add(-7 * 24 * time.Hour)
 		if exists, err := w.store.HasReportForPeriod(ctx, "weekly", "", wstart); err == nil && !exists {
-			if created, err := w.store.EnsureReportJob(ctx, "weekly", "", wstart, end); err != nil {
+			if created, err := w.store.EnsureReportJob(ctx, "weekly", "", wstart, end, false); err != nil {
 				w.log.Error("enqueue weekly report failed", "error", err)
 			} else if created {
 				w.log.Info("enqueued weekly report", "period_start", wstart)
@@ -228,6 +236,7 @@ type reportPayload struct {
 	Topic       string `json:"topic"`
 	PeriodStart string `json:"period_start"`
 	PeriodEnd   string `json:"period_end"`
+	Force       bool   `json:"force"`
 }
 
 func (w *Worker) generateReport(ctx context.Context, job *store.Job) error {
@@ -252,10 +261,12 @@ func (w *Worker) generateReport(ctx context.Context, job *store.Job) error {
 	default:
 		return fmt.Errorf("unsupported report type %q", p.ReportType)
 	}
-	if exists, err := w.store.HasReportForPeriod(ctx, p.ReportType, p.Topic, start); err != nil {
-		return err
-	} else if exists {
-		return nil
+	if !p.Force {
+		if exists, err := w.store.HasReportForPeriod(ctx, p.ReportType, p.Topic, start); err != nil {
+			return err
+		} else if exists {
+			return nil
+		}
 	}
 	var dataset *store.ReportDataset
 	if p.ReportType == "industry" {

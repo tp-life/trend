@@ -15,12 +15,13 @@ import (
 )
 
 // AlgorithmVersion is stored with every event_items decision.
-const AlgorithmVersion = "cluster-v1"
+const AlgorithmVersion = "cluster-v2"
 
-// Thresholds are intentionally conservative (ADR-004).
+// Thresholds balance precision against cross-outlet recall for Chinese and
+// bilingual news titles while preserving hard location/action conflict guards.
 const (
-	HighThreshold = 0.72
-	GrayThreshold = 0.55
+	HighThreshold = 0.66
+	GrayThreshold = 0.52
 )
 
 // Decision is the clustering outcome.
@@ -70,11 +71,18 @@ type Breakdown struct {
 // Score compares an item to an event.
 func Score(item ItemFeatures, event EventFeatures) Breakdown {
 	eventTokens := normalize.Tokenize(event.Title + " " + strings.Join(event.Keywords, " "))
+	itemTitleTokens := normalize.Tokenize(item.Title)
+	eventTitleTokens := normalize.Tokenize(event.Title)
 	allJaccard := jaccardSet(item.Tokens, eventTokens)
-	titleJaccard := jaccardSet(normalize.Tokenize(item.Title), normalize.Tokenize(event.Title))
+	titleJaccard := jaccardSet(itemTitleTokens, eventTitleTokens)
+	// Containment (overlap coefficient) catches short hot-search tags matching
+	// full-sentence news headlines from another outlet without over-penalizing
+	// headline length differences.
+	titleOverlap := overlapCoeff(itemTitleTokens, eventTitleTokens)
+	titleLex := math.Max(titleJaccard, 0.85*titleOverlap)
 	kwDenom := math.Max(1, math.Min(float64(len(item.Keywords)), 5))
 	kwScore := clamp01(float64(event.KeywordOverlap) / kwDenom)
-	semantic := clamp01(0.25*allJaccard + 0.25*titleJaccard + 0.30*clamp01(event.TextSimilarity) + 0.20*kwScore)
+	semantic := clamp01(0.20*allJaccard + 0.35*titleLex + 0.25*clamp01(event.TextSimilarity) + 0.20*kwScore)
 	// An identical normalized title is a strong, auditable signal. It still
 	// cannot override location/action hard conflicts, and time proximity remains
 	// part of the formula, so generic recurring titles are not blindly merged.
@@ -182,7 +190,16 @@ func overlapScore(a, b []string) float64 {
 	if union == 0 {
 		return 0.5
 	}
-	return float64(inter) / float64(union)
+	if inter == 0 {
+		return 0
+	}
+	minLen := len(as)
+	if len(bs) < minLen {
+		minLen = len(bs)
+	}
+	jaccard := float64(inter) / float64(union)
+	contain := float64(inter) / float64(minLen)
+	return 0.5*jaccard + 0.5*contain
 }
 
 func normalizedTitle(v string) string {
@@ -210,6 +227,28 @@ func categoricalScore(a, b []string) (float64, bool) {
 		}
 	}
 	return 0, true
+}
+
+func overlapCoeff(a, b []string) float64 {
+	as := setLower(a)
+	bs := setLower(b)
+	if len(as) == 0 || len(bs) == 0 {
+		return 0
+	}
+	inter := 0
+	for k := range as {
+		if bs[k] {
+			inter++
+		}
+	}
+	denom := len(as)
+	if len(bs) < denom {
+		denom = len(bs)
+	}
+	if denom == 0 {
+		return 0
+	}
+	return float64(inter) / float64(denom)
 }
 
 func jaccardSet(a, b []string) float64 {

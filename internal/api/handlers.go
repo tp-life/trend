@@ -11,7 +11,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/tping/trendradar/internal/browser"
 	"github.com/tping/trendradar/internal/domain"
+	"github.com/tping/trendradar/internal/source/headless"
 	"github.com/tping/trendradar/internal/store"
 )
 
@@ -483,6 +485,9 @@ func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 	if sources == nil {
 		sources = []domain.Source{}
 	}
+	for i := range sources {
+		sources[i].Config = redactSourceConfig(sources[i].Config)
+	}
 	if health == nil {
 		health = []domain.SourceHealth{}
 	}
@@ -490,6 +495,46 @@ func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 		"data": sources, "health": health,
 		"note": "授权未知值保持 null，不默认为允许；未批准的来源不会进入采集队列。",
 	})
+}
+
+func redactSourceConfig(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return raw
+	}
+	changed := false
+	if ck, ok := m["cookies"].(string); ok && strings.TrimSpace(ck) != "" {
+		m["cookies"] = store.MaskedSecretPlaceholder
+		m["has_cookies"] = true
+		changed = true
+	}
+	if hdrs, ok := m["headers"].(map[string]any); ok {
+		for k, v := range hdrs {
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if (lk == "cookie" || lk == "authorization") && v != nil && strings.TrimSpace(toString(v)) != "" {
+				hdrs[k] = store.MaskedSecretPlaceholder
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func toString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }
 
 func (s *Server) sourceRuns(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +551,39 @@ func (s *Server) sourceRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": runs})
 }
 
+func (s *Server) systemRuntime(w http.ResponseWriter, r *http.Request) {
+	status := browser.Inspect(browser.Config{
+		ExecPath:          s.cfg.BrowserPath,
+		WSURL:             s.cfg.BrowserWSURL,
+		Headless:          s.cfg.BrowserHeadless,
+		Timeout:           s.cfg.BrowserTimeout,
+		MaxConcurrency:    s.cfg.BrowserMaxConcurrency,
+		UserAgent:         s.cfg.BrowserUserAgent,
+		ProxyURL:          s.cfg.ProxyURL,
+		DefaultProfileDir: s.cfg.BrowserProfileDir,
+	})
+	sources, _ := s.store.ListSources(r.Context())
+	headlessCount := 0
+	headlessEnabled := 0
+	for _, src := range sources {
+		if src.AccessMethod == "headless_browser" {
+			headlessCount++
+			if src.Enabled {
+				headlessEnabled++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"browser":          status,
+		"default_timezone": s.cfg.DefaultTimezone,
+		"worker_count":     s.cfg.WorkerCount,
+		"presets":          headless.PresetNames(),
+		"headless_sources": headlessCount,
+		"headless_enabled": headlessEnabled,
+		"server_time_utc":  time.Now().UTC(),
+	})
+}
+
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	events24h, items24h, opps, err := s.store.DashboardCounts(ctx)
@@ -515,10 +593,19 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since := time.Now().UTC().Add(-24 * time.Hour)
-	today, _, err := s.store.ListEvents(ctx, store.ListEventsFilter{Sort: "hot", Since: &since, Limit: 8})
+	candidates, _, err := s.store.ListEvents(ctx, store.ListEventsFilter{
+		Sort: "hot", Since: &since, Limit: 48,
+		RadarOnly: true, RadarMinHot: s.cfg.RadarMinHot,
+	})
 	if err != nil {
 		s.log.Error("dashboard today failed", "error", err)
 	}
+	if len(candidates) == 0 {
+		if fallback, _, ferr := s.store.ListEvents(ctx, store.ListEventsFilter{Sort: "hot", Since: &since, Limit: 30}); ferr == nil {
+			candidates = fallback
+		}
+	}
+	today := selectDiverseTop(candidates, 12, 2)
 	rising, _, err := s.store.ListEvents(ctx, store.ListEventsFilter{Sort: "trend", Since: &since, TrendLabel: "rising", Limit: 8})
 	if err != nil {
 		s.log.Error("dashboard rising failed", "error", err)
@@ -558,4 +645,51 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		EventCount24h: events24h, ItemCount24h: items24h, OpportunityCount: opps,
 		Today: today, Rising: rising, CrossSource: cross, Sources: health,
 	})
+}
+
+// selectDiverseTop prevents any single high-volume source from monopolizing
+// the homepage "Today's Hotspots" list. Multi-source consensus events always
+// enter first; single-source events are capped at maxPerSource per platform,
+// with a second pass filling any remaining slots if total candidates are sparse.
+func selectDiverseTop(candidates []domain.Event, limit, maxPerSource int) []domain.Event {
+	if len(candidates) == 0 || limit <= 0 {
+		return []domain.Event{}
+	}
+	picked := make([]domain.Event, 0, limit)
+	used := make([]bool, len(candidates))
+	perSource := map[string]int{}
+
+	for i, ev := range candidates {
+		if len(picked) >= limit {
+			break
+		}
+		if ev.SourceCount >= 2 {
+			picked = append(picked, ev)
+			used[i] = true
+			continue
+		}
+		primary := ""
+		if len(ev.Sources) > 0 {
+			primary = ev.Sources[0].Code
+		}
+		if primary != "" && perSource[primary] >= maxPerSource {
+			continue
+		}
+		if primary != "" {
+			perSource[primary]++
+		}
+		picked = append(picked, ev)
+		used[i] = true
+	}
+	// Backfill if strict diversity left empty slots.
+	for i, ev := range candidates {
+		if len(picked) >= limit {
+			break
+		}
+		if used[i] {
+			continue
+		}
+		picked = append(picked, ev)
+	}
+	return picked
 }

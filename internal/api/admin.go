@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -12,14 +13,19 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/tping/trendradar/internal/domain"
+	"github.com/tping/trendradar/internal/schedule"
 	"github.com/tping/trendradar/internal/store"
 )
+
+var validSourceCodeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,47}$`)
 
 func (s *Server) adminCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "actor": actorFrom(r)})
 }
 
 type sourcePatch struct {
+	Name                   *string         `json:"name"`
+	AccessMethod           *string         `json:"access_method"`
 	AuthorizationStatus    *string         `json:"authorization_status"`
 	Enabled                *bool           `json:"enabled"`
 	AutomatedAccessAllowed *bool           `json:"automated_access_allowed"`
@@ -30,6 +36,12 @@ type sourcePatch struct {
 	RetentionDays          *int            `json:"retention_days"`
 	RateLimitPolicy        *string         `json:"rate_limit_policy"`
 	ScheduleSeconds        *int            `json:"schedule_seconds"`
+	ScheduleType           *string         `json:"schedule_type"`
+	ScheduleCron           *string         `json:"schedule_cron"`
+	ScheduleTimes          *[]string       `json:"schedule_times"`
+	ScheduleTimezone       *string         `json:"schedule_timezone"`
+	ActiveWindowStart      *string         `json:"active_window_start"`
+	ActiveWindowEnd        *string         `json:"active_window_end"`
 	Config                 json.RawMessage `json:"config"`
 	ReviewerNotes          *string         `json:"reviewer_notes"`
 	TermsURL               *string         `json:"terms_url"`
@@ -39,15 +51,31 @@ type sourcePatch struct {
 func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 	code := chiURLParam(r, "code")
 	var body sourcePatch
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&body); err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_body", "invalid JSON body")
 		return
+	}
+	if body.AccessMethod != nil {
+		switch *body.AccessMethod {
+		case "api", "rss", "dataset", "public_web", "headless_browser":
+		default:
+			writeError(w, r, http.StatusBadRequest, "invalid_access_method", "unknown access_method")
+			return
+		}
 	}
 	if body.AuthorizationStatus != nil {
 		switch *body.AuthorizationStatus {
 		case "approved", "review_required", "restricted", "disabled":
 		default:
 			writeError(w, r, http.StatusBadRequest, "invalid_status", "unknown authorization_status")
+			return
+		}
+	}
+	if body.ScheduleType != nil {
+		switch *body.ScheduleType {
+		case schedule.TypeInterval, schedule.TypeCron, schedule.TypeDailyTimes:
+		default:
+			writeError(w, r, http.StatusBadRequest, "invalid_schedule", "schedule_type must be interval, daily_times, or cron")
 			return
 		}
 	}
@@ -60,12 +88,16 @@ func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated, err := s.store.UpdateSourceAuthorization(r.Context(), code, store.SourceAuthorizationPatch{
+		Name: body.Name, AccessMethod: body.AccessMethod,
 		AuthorizationStatus: body.AuthorizationStatus, Enabled: body.Enabled,
 		AutomatedAccessAllowed: body.AutomatedAccessAllowed, StorageAllowed: body.StorageAllowed,
 		CommercialUseAllowed:  body.CommercialUseAllowed,
 		RedistributionAllowed: body.RedistributionAllowed,
 		AttributionRequired:   body.AttributionRequired, RetentionDays: body.RetentionDays,
 		RateLimitPolicy: body.RateLimitPolicy, ScheduleSeconds: body.ScheduleSeconds,
+		ScheduleType: body.ScheduleType, ScheduleCron: body.ScheduleCron,
+		ScheduleTimes: body.ScheduleTimes, ScheduleTimezone: body.ScheduleTimezone,
+		ActiveWindowStart: body.ActiveWindowStart, ActiveWindowEnd: body.ActiveWindowEnd,
 		Config: body.Config, ReviewerNotes: body.ReviewerNotes, TermsURL: body.TermsURL,
 		Actor: actorFrom(r), Reason: body.Reason,
 	})
@@ -82,7 +114,218 @@ func (s *Server) patchSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to update source")
 		return
 	}
+	updated.Config = redactSourceConfig(updated.Config)
 	writeJSON(w, http.StatusOK, updated)
+}
+
+type createSourceRequest struct {
+	Code                   string          `json:"code"`
+	Name                   string          `json:"name"`
+	AccessMethod           string          `json:"access_method"`
+	TermsURL               *string         `json:"terms_url"`
+	AuthorizationStatus    string          `json:"authorization_status"`
+	Enabled                bool            `json:"enabled"`
+	AutomatedAccessAllowed *bool           `json:"automated_access_allowed"`
+	StorageAllowed         *bool           `json:"storage_allowed"`
+	ScheduleSeconds        int             `json:"schedule_seconds"`
+	ScheduleType           string          `json:"schedule_type"`
+	ScheduleCron           string          `json:"schedule_cron"`
+	ScheduleTimes          []string        `json:"schedule_times"`
+	ScheduleTimezone       string          `json:"schedule_timezone"`
+	ActiveWindowStart      string          `json:"active_window_start"`
+	ActiveWindowEnd        string          `json:"active_window_end"`
+	Config                 json.RawMessage `json:"config"`
+	ReviewerNotes          *string         `json:"reviewer_notes"`
+	Reason                 string          `json:"reason"`
+}
+
+func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
+	var body createSourceRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&body); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+		return
+	}
+	body.Code = strings.ToLower(strings.TrimSpace(body.Code))
+	body.Name = strings.TrimSpace(body.Name)
+	if !validSourceCodeRE.MatchString(body.Code) {
+		writeError(w, r, http.StatusBadRequest, "invalid_code", "code 需为 2-48 位小写字母、数字、下划线或连字符")
+		return
+	}
+	if body.Name == "" {
+		writeError(w, r, http.StatusBadRequest, "invalid_name", "name must not be empty")
+		return
+	}
+	if body.AccessMethod == "" {
+		body.AccessMethod = "headless_browser"
+	}
+	switch body.AccessMethod {
+	case "headless_browser", "rss", "public_web", "api":
+	default:
+		writeError(w, r, http.StatusBadRequest, "invalid_access_method", "unsupported access_method")
+		return
+	}
+	if body.AuthorizationStatus == "" {
+		if body.Enabled {
+			body.AuthorizationStatus = "approved"
+		} else {
+			body.AuthorizationStatus = "review_required"
+		}
+	}
+	if body.Enabled {
+		t := true
+		if body.AutomatedAccessAllowed == nil {
+			body.AutomatedAccessAllowed = &t
+		}
+		if body.StorageAllowed == nil {
+			body.StorageAllowed = &t
+		}
+	}
+	if len(body.Config) > 0 && !json.Valid(body.Config) {
+		writeError(w, r, http.StatusBadRequest, "invalid_config", "config must be valid JSON")
+		return
+	}
+	if body.ScheduleSeconds == 0 {
+		body.ScheduleSeconds = 1800
+	}
+	if body.ScheduleTimezone == "" {
+		body.ScheduleTimezone = s.cfg.DefaultTimezone
+	}
+	spec := schedule.Spec{
+		Type:            body.ScheduleType,
+		IntervalSeconds: body.ScheduleSeconds,
+		CronExpr:        body.ScheduleCron,
+		DailyTimes:      body.ScheduleTimes,
+		Timezone:        body.ScheduleTimezone,
+		WindowStart:     body.ActiveWindowStart,
+		WindowEnd:       body.ActiveWindowEnd,
+	}.Normalize()
+	if err := spec.Validate(); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+	created, err := s.store.CreateSource(r.Context(), store.CreateSourceParams{
+		Code:                   body.Code,
+		Name:                   body.Name,
+		AccessMethod:           body.AccessMethod,
+		TermsURL:               body.TermsURL,
+		AuthorizationStatus:    body.AuthorizationStatus,
+		Enabled:                body.Enabled,
+		AutomatedAccessAllowed: body.AutomatedAccessAllowed,
+		StorageAllowed:         body.StorageAllowed,
+		Schedule:               spec,
+		Config:                 body.Config,
+		ReviewerNotes:          body.ReviewerNotes,
+		Actor:                  actorFrom(r),
+		Reason:                 body.Reason,
+	})
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, r, http.StatusConflict, "source_conflict", err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("create source failed", "error", err)
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to create source")
+		return
+	}
+	created.Config = redactSourceConfig(created.Config)
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) {
+	code := chiURLParam(r, "code")
+	if err := s.store.DeleteSource(r.Context(), code, actorFrom(r), "deleted via web UI"); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, "not_found", "source not found")
+			return
+		}
+		s.log.Error("delete source failed", "code", code, "error", err)
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to delete source")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "code": code})
+}
+
+func (s *Server) triggerSourceRun(w http.ResponseWriter, r *http.Request) {
+	code := chiURLParam(r, "code")
+	created, err := s.store.TriggerSourceNow(r.Context(), code, actorFrom(r))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, r, http.StatusNotFound, "not_found", "source not found")
+		return
+	}
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, r, http.StatusConflict, "trigger_conflict", err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("trigger source run failed", "code", code, "error", err)
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to enqueue collection run")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":  "queued",
+		"created": created,
+		"code":    code,
+	})
+}
+
+type batchScheduleRequest struct {
+	Scope             string   `json:"scope"` // headless | enabled | all | codes
+	Codes             []string `json:"codes"`
+	ScheduleType      string   `json:"schedule_type"`
+	ScheduleSeconds   int      `json:"schedule_seconds"`
+	ScheduleCron      string   `json:"schedule_cron"`
+	ScheduleTimes     []string `json:"schedule_times"`
+	ScheduleTimezone  string   `json:"schedule_timezone"`
+	ActiveWindowStart string   `json:"active_window_start"`
+	ActiveWindowEnd   string   `json:"active_window_end"`
+	Reason            string   `json:"reason"`
+}
+
+func (s *Server) batchScheduleSources(w http.ResponseWriter, r *http.Request) {
+	var body batchScheduleRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+		return
+	}
+	if body.Scope == "" {
+		body.Scope = "headless"
+	}
+	if body.ScheduleSeconds == 0 {
+		body.ScheduleSeconds = 1800
+	}
+	if body.ScheduleTimezone == "" {
+		body.ScheduleTimezone = s.cfg.DefaultTimezone
+	}
+	spec := schedule.Spec{
+		Type:            body.ScheduleType,
+		IntervalSeconds: body.ScheduleSeconds,
+		CronExpr:        body.ScheduleCron,
+		DailyTimes:      body.ScheduleTimes,
+		Timezone:        body.ScheduleTimezone,
+		WindowStart:     body.ActiveWindowStart,
+		WindowEnd:       body.ActiveWindowEnd,
+	}.Normalize()
+	if err := spec.Validate(); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+	count, err := s.store.BatchUpdateSchedule(r.Context(), body.Scope, body.Codes, spec, actorFrom(r), body.Reason)
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, r, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+	if err != nil {
+		s.log.Error("batch schedule update failed", "error", err)
+		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to update schedules")
+		return
+	}
+	next, _ := spec.NextRun(time.Now().UTC())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated":     count,
+		"scope":       body.Scope,
+		"description": spec.Describe(),
+		"next_run_at": next,
+	})
 }
 
 func chiURLParam(r *http.Request, name string) string {
@@ -295,6 +538,7 @@ type generateReportRequest struct {
 	Topic       string `json:"topic"`
 	PeriodStart string `json:"period_start"`
 	PeriodEnd   string `json:"period_end"`
+	Force       bool   `json:"force"`
 }
 
 func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
@@ -353,20 +597,22 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "invalid_period", "period_end must be after period_start")
 		return
 	}
-	exists, err := s.store.HasReportForPeriod(r.Context(), body.ReportType, body.Topic, start)
-	if err != nil {
-		s.log.Error("check report failed", "error", err)
-		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to check report")
-		return
+	if !body.Force {
+		exists, err := s.store.HasReportForPeriod(r.Context(), body.ReportType, body.Topic, start)
+		if err != nil {
+			s.log.Error("check report failed", "error", err)
+			writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to check report")
+			return
+		}
+		if exists {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"status": "exists", "report_type": body.ReportType, "topic": body.Topic,
+				"period_start": start,
+			})
+			return
+		}
 	}
-	if exists {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status": "exists", "report_type": body.ReportType, "topic": body.Topic,
-			"period_start": start,
-		})
-		return
-	}
-	created, err := s.store.EnsureReportJob(r.Context(), body.ReportType, body.Topic, start, end)
+	created, err := s.store.EnsureReportJob(r.Context(), body.ReportType, body.Topic, start, end, body.Force)
 	if err != nil {
 		s.log.Error("enqueue report failed", "error", err)
 		writeError(w, r, http.StatusInternalServerError, "internal_error", "failed to enqueue report")

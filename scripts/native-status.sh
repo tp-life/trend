@@ -12,8 +12,6 @@ for name in api worker; do
   fi
 done
 
-# Warn about stale `go run ./cmd/worker` children from earlier sessions. They
-# can consume jobs with old code and cause "no connector registered" errors.
 managed_pid="$(cat "$RUN_DIR/worker.pid" 2>/dev/null || true)"
 for pid in $(pgrep -f '(^|/)(trendradar-worker|worker)$' 2>/dev/null || true); do
   [[ "$pid" == "$managed_pid" ]] && continue
@@ -22,12 +20,20 @@ for pid in $(pgrep -f '(^|/)(trendradar-worker|worker)$' 2>/dev/null || true); d
     echo "warning: stray worker (pid ${pid}) is running from this repo; run ./scripts/native-down.sh"
   fi
 done
-ENV_FILE="${TRENDRADAR_ENV_FILE:-$ROOT/.env.native}"
-if [[ -f "$ENV_FILE" ]]; then
+
+ENV_FILE="${TRENDRADAR_ENV_FILE:-}"
+if [[ -z "$ENV_FILE" ]]; then
+  if [[ -f "$ROOT/.env" ]]; then
+    ENV_FILE="$ROOT/.env"
+  elif [[ -f "$ROOT/.env.native" ]]; then
+    ENV_FILE="$ROOT/.env.native"
+  fi
+fi
+if [[ -n "$ENV_FILE" ]] && [[ -f "$ENV_FILE" ]]; then
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   set +a
-  addr="${TRENDRADAR_HTTP_ADDR:-:8080}"
-  echo "healthz: $(curl -fsS "http://127.0.0.1:${addr##*:}/healthz" 2>/dev/null || echo unavailable)"
 fi
+addr="${TRENDRADAR_HTTP_ADDR:-:8080}"
+echo "healthz: $(curl --noproxy '*' -fsS "http://127.0.0.1:${addr##*:}/healthz" 2>/dev/null || echo unavailable)"

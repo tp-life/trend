@@ -53,11 +53,16 @@ func NewRouter(st *store.Store, cfg config.Config, log *slog.Logger) http.Handle
 		r.Get("/reports/{reportID}", s.getReport)
 		r.Get("/sources", s.listSources)
 		r.Get("/sources/{code}/runs", s.sourceRuns)
+		r.Get("/system/runtime", s.systemRuntime)
 
 		r.Group(func(r chi.Router) {
 			r.Use(adminAuth(cfg.AdminKey))
 			r.Get("/admin/check", s.adminCheck)
+			r.Post("/sources", s.createSource)
+			r.Post("/sources/schedule/batch", s.batchScheduleSources)
 			r.Patch("/sources/{code}", s.patchSource)
+			r.Delete("/sources/{code}", s.deleteSource)
+			r.Post("/sources/{code}/run", s.triggerSourceRun)
 			r.Get("/cluster-reviews", s.listReviews)
 			r.Post("/cluster-reviews/{reviewID}/approve", s.approveReview)
 			r.Post("/cluster-reviews/{reviewID}/reject", s.rejectReview)

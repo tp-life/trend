@@ -208,12 +208,13 @@ func (c *Connector) fetchDate(ctx context.Context, date time.Time) ([]source.Raw
 				"rank":      float64(a.Rank),
 			},
 			Metadata: map[string]any{
-				"project":     c.project,
-				"access":      c.access,
-				"article":     article,
-				"date":        date.Format(dayLayout),
-				"rank":        a.Rank,
-				"attribution": attribution,
+				"project":      c.project,
+				"access":       c.access,
+				"article":      article,
+				"date":         date.Format(dayLayout),
+				"rank":         a.Rank,
+				"attribution":  attribution,
+				"content_kind": "encyclopedia",
 			},
 		})
 	}
@@ -293,7 +294,7 @@ func excludedPage(article string) bool {
 	prefixes := []string{
 		"special:", "wikipedia:", "category:", "portal:", "file:", "talk:",
 		"user:", "help:", "template:", "draft:", "module:", "mediawiki:",
-		"book:", "timedtext:",
+		"book:", "timedtext:", "list_of_", "list of ",
 		"特殊:", "特殊：", "分类:", "分类：", "主题:", "主题：", "文件:", "文件：",
 		"图像:", "图像：", "讨论:", "讨论：", "用户:", "用户：", "帮助:", "帮助：",
 		"模板:", "模板：", "草稿:", "草稿：", "模块:", "模块：",
@@ -302,6 +303,9 @@ func excludedPage(article string) bool {
 		if strings.HasPrefix(lower, p) {
 			return true
 		}
+	}
+	if strings.HasSuffix(lower, "列表") || strings.HasSuffix(lower, "_(disambiguation)") || strings.HasSuffix(lower, "(消歧义)") {
+		return true
 	}
 	return false
 }

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/tping/trendradar/internal/ai"
+	"github.com/tping/trendradar/internal/browser"
 	"github.com/tping/trendradar/internal/collector"
 	"github.com/tping/trendradar/internal/config"
 	"github.com/tping/trendradar/internal/connectors"
@@ -78,6 +79,24 @@ func main() {
 	snapshotter := collector.NewSnapshotter(st, log)
 	runner := collector.NewRunner(st, connectors.Default(), cfg, log, processor, snapshotter)
 	worker := collector.NewWorker(st, cfg, log, runner, snapshotter)
+
+	browserStatus := browser.Inspect(browser.Config{
+		ExecPath:          cfg.BrowserPath,
+		WSURL:             cfg.BrowserWSURL,
+		Headless:          cfg.BrowserHeadless,
+		Timeout:           cfg.BrowserTimeout,
+		MaxConcurrency:    cfg.BrowserMaxConcurrency,
+		UserAgent:         cfg.BrowserUserAgent,
+		ProxyURL:          cfg.ProxyURL,
+		DefaultProfileDir: cfg.BrowserProfileDir,
+	})
+	if browserStatus.Available {
+		log.Info("headless browser ready", "mode", browserStatus.Mode, "target", browserStatus.Target,
+			"max_concurrency", browserStatus.MaxConcurrency, "timeout_s", browserStatus.TimeoutSeconds)
+	} else {
+		log.Warn("headless browser unavailable; headless_browser sources will fail until Chrome/Chromium or TRENDRADAR_BROWSER_WS_URL is configured",
+			"detail", browserStatus.Message)
+	}
 
 	log.Info("worker starting", "workers", cfg.WorkerCount, "scheduler_tick", cfg.SchedulerTick,
 		"snapshot_interval", cfg.SnapshotEvery, "report_hour_utc", cfg.ReportHourUTC)

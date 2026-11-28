@@ -47,12 +47,20 @@ export function ReportsPage() {
   const generate = async (
     type: 'daily' | 'weekly' | 'industry' | 'opportunity',
     reportTopic?: string,
+    force = false,
   ) => {
     setGenerating(true)
     try {
-      const result = await api.generateReport(type, reportTopic)
+      const result = await api.generateReport(type, reportTopic, force)
       if (result.status === 'exists') {
-        toast.push('该周期/主题的报告已存在', 'info')
+        if (window.confirm('该周期/主题的报告已存在，是否基于最新采集的数据强制重新生成？')) {
+          await api.generateReport(type, reportTopic, true)
+          toast.push('已强制加入重算队列，稍后自动刷新', 'success')
+          window.setTimeout(() => {
+            list.reload()
+            report.reload()
+          }, 3500)
+        }
       } else {
         toast.push('报告已加入生成队列，稍后自动刷新', 'success')
         window.setTimeout(() => list.reload(), 3500)

@@ -508,19 +508,86 @@ var categoryOrder = []string{
 }
 
 var categoryWords = map[string][]string{
-	"tech":          {"ai", "人工智能", "software", "软件", "developer", "chip", "芯片", "open source", "开源", "github", "startup", "科技", "互联网", "模型", "llm", "robot", "机器人", "云计算", "cloud", "cybersecurity", "网络安全"},
-	"finance":       {"stock", "股票", "market", "市场", "finance", "金融", "bank", "银行", "funding", "融资", "ipo", "economy", "经济", "inflation", "通胀", "bitcoin", "比特币"},
-	"policy":        {"government", "政府", "policy", "政策", "regulation", "监管", "law", "法律", "election", "选举", "congress", "议会", "tariff", "关税", "法案", "人大", "政协"},
-	"society":       {"society", "police", "crime", "court", "accident", "protest", "社会", "警方", "公安", "法院", "犯罪", "事故", "火灾", "救援", "民生", "社区", "诈骗", "治安", "案件", "抗议"},
-	"world":         {"international", "geopolitics", "diplomacy", "diplomatic", "sanction", "treaty", "embassy", "united nations", "war", "conflict", "国际", "外交", "制裁", "联合国", "大使馆", "地缘", "战争", "冲突", "峰会", "条约"},
-	"health":        {"health", "健康", "hospital", "医院", "virus", "病毒", "vaccine", "疫苗", "disease", "疾病", "covid", "medical", "医疗"},
-	"sports":        {"sport", "体育", "football", "足球", "basketball", "篮球", "olympic", "奥运", "match", "比赛"},
-	"entertainment": {"movie", "film", "电影", "music", "音乐", "celebrity", "明星", "concert", "演出", "tv", "drama", "电视剧", "综艺", "票房", "艺人", "歌手"},
-	"gaming":        {"game", "gaming", "esports", "游戏", "电竞", "主机", "手游", "steam", "playstation", "xbox", "nintendo", "任天堂"},
-	"pets":          {"pet", "pets", "宠物", "萌宠", "猫咪", "狗狗", "铲屎官", "领养", "兽医", "猫粮", "狗粮", "小猫", "小狗", "animal", "动物", "panda", "熊猫"},
-	"lifestyle":     {"food", "recipe", "travel", "tourism", "car", "automobile", "fashion", "美食", "旅游", "旅行", "汽车", "新车", "家居", "穿搭", "露营", "咖啡", "餐厅", "菜谱", "生活方式"},
-	"education":     {"education", "school", "university", "college", "student", "exam", "admission", "教育", "学校", "大学", "学生", "高考", "考研", "留学", "课程", "招生", "校园"},
-	"science":       {"science", "scientific", "research", "space", "nasa", "physics", "biology", "astronomy", "科学", "研究", "太空", "物理", "生物", "天文", "航天", "论文", "实验"},
+	"tech": {
+		"ai", "人工智能", "大模型", "智能体", "agent", "llm", "gpt", "openai", "claude", "anthropic",
+		"deepseek", "gemini", "chatgpt", "codex", "cursor", "mcp", "算力", "芯片", "半导体", "gpu",
+		"英伟达", "nvidia", "amd", "intel", "英特尔", "高通", "台积电", "中芯国际", "华为", "鸿蒙",
+		"苹果", "apple", "iphone", "ipad", "ios", "macos", "android", "安卓", "微软", "microsoft",
+		"谷歌", "google", "meta", "字节跳动", "腾讯", "阿里", "蚂蚁", "百度", "机器人", "人形机器人",
+		"自动驾驶", "智驾", "无人机", "云计算", "cloud", "database", "数据库", "postgres", "linux",
+		"kernel", "software", "软件", "developer", "开发者", "开源", "open source", "github",
+		"startup", "科技", "互联网", "模型", "网络安全", "cybersecurity", "数据泄露", "漏洞", "黑客",
+		"saas", "编程", "代码", "算法", "数码", "手机", "电脑", "操作系统", "app", "silicon valley",
+	},
+	"finance": {
+		"stock", "stocks", "shares", "股票", "股市", "a股", "港股", "美股", "中概股", "股民", "大盘",
+		"创业板", "科创板", "沪指", "深指", "上证", "纳斯达克", "nasdaq", "标普", "道琼斯", "wall street",
+		"market", "市场", "finance", "金融", "财经", "bank", "银行", "央行", "美联储", "fed", "federal reserve",
+		"降息", "加息", "利率", "汇率", "人民币", "美元", "黄金", "金价", "原油", "油价", "大宗商品",
+		"大额存单", "存款", "基金", "债券", "国债", "券商", "保险", "财报", "营收", "利润", "earnings",
+		"revenue", "估值", "市值", "并购", "收购", "上市", "港交所", "ipo", "融资", "创投", "vc",
+		"economy", "经济", "gdp", "cpi", "pmi", "inflation", "通胀", "通缩", "贸易", "进出口", "外贸",
+		"消费", "零售", "电商", "楼市", "房价", "房地产", "地产", "bitcoin", "比特币", "crypto", "etf",
+		"billion", "trillion", "投资", "资本", "债市", "期货", "涨停", "跌停", "大涨", "大跌", "反弹",
+	},
+	"policy": {
+		"government", "政府", "国务院", "部委", "商务部", "工信部", "发改委", "财政部", "证监会", "医保局",
+		"外交部", "国防部", "最高法", "最高检", "中央", "总书记", "总理", "政策", "policy", "regulation",
+		"监管", "law", "法律", "立法", "法规", "条例", "管理办法", "征求意见稿", "新规", "试点", "补贴",
+		"国补", "以旧换新", "反垄断", "合规", "审查", "election", "选举", "大选", "congress", "议会",
+		"白宫", "white house", "senate", "parliament", "tariff", "tariffs", "关税", "法案", "人大", "政协",
+	},
+	"society": {
+		"society", "police", "crime", "court", "accident", "protest", "社会", "民生", "警方", "公安",
+		"法院", "检察院", "犯罪", "案件", "诈骗", "维权", "投诉", "消费者", "整改", "通报", "调查",
+		"曝光", "辱骂", "冲突", "事故", "火灾", "地震", "台风", "暴雨", "救援", "消防", "社区", "治安",
+		"抗议", "职场", "裁员", "加班", "工资", "社保", "医保", "养老", "退休", "婚姻", "生育", "高铁",
+		"地铁", "航班", "交通", "外卖", "快递", "食品安全", "假冒", "直播间", "网红", "博主", "热议",
+	},
+	"world": {
+		"international", "geopolitics", "diplomacy", "diplomatic", "sanction", "sanctions", "treaty",
+		"embassy", "united nations", "war", "conflict", "ceasefire", "nato", "g20", "apec", "summit",
+		"国际", "外交", "制裁", "联合国", "安理会", "大使馆", "地缘", "战争", "冲突", "停火", "峰会",
+		"条约", "俄乌", "乌克兰", "ukraine", "俄罗斯", "russia", "中东", "以色列", "israel", "加沙", "gaza",
+		"伊朗", "iran", "朝鲜", "韩国", "日本", "欧盟", "欧洲", "北约", "东盟", "亚太", "边境", "军演",
+	},
+	"health": {
+		"health", "健康", "hospital", "医院", "医生", "患者", "virus", "病毒", "vaccine", "疫苗",
+		"disease", "疾病", "covid", "流感", "癌症", "医药", "制药", "新药", "临床", "medical", "医疗", "fda",
+	},
+	"sports": {
+		"sport", "sports", "体育", "football", "soccer", "足球", "国足", "中超", "英超", "欧冠", "世界杯",
+		"basketball", "篮球", "nba", "cba", "olympic", "奥运", "冬奥", "亚运", "全运", "match", "比赛",
+		"乒乓球", "羽毛球", "网球", "游泳", "田径", "马拉松", "f1", "冠军", "金牌", "夺冠", "绝杀",
+	},
+	"entertainment": {
+		"movie", "film", "电影", "music", "音乐", "celebrity", "明星", "concert", "演出", "演唱会",
+		"tv", "drama", "电视剧", "剧集", "热播", "上映", "综艺", "票房", "艺人", "演员", "歌手", "导演",
+		"春晚", "颁奖", "奥斯卡", "红毯", "官宣", "粉丝", "偶像", "动漫", "二次元", "纪录片", "工作室",
+	},
+	"gaming": {
+		"game", "gaming", "esports", "游戏", "电竞", "lpl", "主机", "手游", "网游", "steam",
+		"playstation", "ps5", "xbox", "nintendo", "任天堂", "黑神话", "王者荣耀", "原神", "gta",
+	},
+	"pets": {
+		"pet", "pets", "宠物", "萌宠", "猫咪", "狗狗", "铲屎官", "领养", "兽医", "猫粮", "狗粮",
+		"小猫", "小狗", "animal", "动物", "panda", "熊猫",
+	},
+	"lifestyle": {
+		"food", "recipe", "travel", "tourism", "car", "automobile", "ev", "fashion", "美食", "旅游",
+		"旅行", "景区", "免签", "出境游", "机票", "酒店", "汽车", "新车", "新能源汽车", "电动车", "车展",
+		"比亚迪", "小米汽车", "理想汽车", "蔚来", "小鹏", "问界", "家居", "家电", "穿搭", "露营",
+		"咖啡", "奶茶", "餐厅", "菜谱", "二手", "生活方式",
+	},
+	"education": {
+		"education", "school", "university", "college", "student", "exam", "admission", "教育", "教育部",
+		"学校", "大学", "高校", "学生", "老师", "教师", "高考", "考研", "留学", "课程", "招生", "校园", "学位",
+	},
+	"science": {
+		"science", "scientific", "research", "space", "nasa", "spacex", "physics", "biology", "astronomy",
+		"科学", "科研", "研究", "太空", "航天", "火箭", "卫星", "月球", "火星", "物理", "生物", "天文",
+		"论文", "实验", "量子", "核聚变", "气候", "环保", "碳中和",
+	},
 }
 
 // DetectCategory returns a coarse category; "general" is the honest fallback.
@@ -605,6 +672,13 @@ func ExtractEntities(text string) []Entity {
 		flushSeq()
 	}
 	flushSeq()
+	// Known high-signal organizations, markets, and tech/news entities so
+	// different outlets covering the same story share canonical entity names.
+	for _, ent := range knownEntities {
+		if ContainsTerm(text, ent.term) {
+			add(ent.typ, ent.canonical, 0.72)
+		}
+	}
 	// Chinese organization/location suffix heuristic.
 	for loc := range locationSet {
 		if ContainsTerm(text, loc) {
@@ -813,8 +887,72 @@ var stopwords = map[string]bool{
 	"https": true,
 }
 
+var knownEntities = []struct {
+	term      string
+	canonical string
+	typ       string
+}{
+	{"openai", "OpenAI", "organization"},
+	{"anthropic", "Anthropic", "organization"},
+	{"claude", "Claude", "product"},
+	{"deepseek", "DeepSeek", "organization"},
+	{"chatgpt", "ChatGPT", "product"},
+	{"gemini", "Gemini", "product"},
+	{"nvidia", "NVIDIA", "organization"},
+	{"英伟达", "NVIDIA", "organization"},
+	{"apple", "Apple", "organization"},
+	{"苹果", "Apple", "organization"},
+	{"google", "Google", "organization"},
+	{"谷歌", "Google", "organization"},
+	{"microsoft", "Microsoft", "organization"},
+	{"微软", "Microsoft", "organization"},
+	{"tesla", "Tesla", "organization"},
+	{"特斯拉", "Tesla", "organization"},
+	{"spacex", "SpaceX", "organization"},
+	{"华为", "华为", "organization"},
+	{"小米", "小米", "organization"},
+	{"比亚迪", "比亚迪", "organization"},
+	{"腾讯", "腾讯", "organization"},
+	{"阿里", "阿里巴巴", "organization"},
+	{"阿里巴巴", "阿里巴巴", "organization"},
+	{"字节跳动", "字节跳动", "organization"},
+	{"蚂蚁", "蚂蚁集团", "organization"},
+	{"百度", "百度", "organization"},
+	{"美团", "美团", "organization"},
+	{"京东", "京东", "organization"},
+	{"宁德时代", "宁德时代", "organization"},
+	{"中芯国际", "中芯国际", "organization"},
+	{"台积电", "台积电", "organization"},
+	{"a股", "A股", "topic"},
+	{"创业板", "创业板", "topic"},
+	{"港股", "港股", "topic"},
+	{"美股", "美股", "topic"},
+	{"中概股", "中概股", "topic"},
+	{"美联储", "美联储", "organization"},
+	{"央行", "中国人民银行", "organization"},
+	{"人民银行", "中国人民银行", "organization"},
+	{"证监会", "证监会", "organization"},
+	{"商务部", "商务部", "organization"},
+	{"医保局", "医保局", "organization"},
+	{"大额存单", "大额存单", "topic"},
+	{"三只松鼠", "三只松鼠", "organization"},
+	{"广州车展", "广州车展", "topic"},
+	{"人形机器人", "人形机器人", "topic"},
+	{"自动驾驶", "自动驾驶", "topic"},
+	{"新能源汽车", "新能源汽车", "topic"},
+	{"俄乌", "俄乌冲突", "topic"},
+	{"加沙", "加沙局势", "topic"},
+}
+
 var stopBigrams = map[string]bool{
 	"的了": true, "我们": true, "他们": true, "这个": true, "那个": true,
 	"一个": true, "以及": true, "但是": true, "因为": true, "所以": true,
 	"可以": true, "没有": true, "已经": true, "将会": true, "正在": true,
+	"今天": true, "今日": true, "最新": true, "消息": true, "回应": true,
+	"热搜": true, "曝光": true, "网友": true, "官方": true, "报道": true,
+	"视频": true, "刚刚": true, "突发": true, "如何": true, "什么": true,
+	"自己": true, "可能": true, "表示": true, "认为": true, "出现": true,
+	"进行": true, "开始": true, "成为": true, "目前": true, "相关": true,
+	"关于": true, "其中": true, "同时": true, "此外": true, "据悉": true,
+	"显示": true, "数据": true, "百度": true, "微博": true, "抖音": true,
 }

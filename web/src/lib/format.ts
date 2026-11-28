@@ -229,6 +229,45 @@ export function intervalLabel(seconds: number): string {
   return `${(seconds / 86400).toFixed(0)} 天`
 }
 
+export function accessMethodLabel(method: string): string {
+  switch (method) {
+    case 'headless_browser':
+      return '无头浏览器'
+    case 'api':
+      return '标准接口'
+    case 'rss':
+      return 'RSS 订阅'
+    case 'public_web':
+      return '公开网页'
+    case 'dataset':
+      return '开放数据集'
+    default:
+      return method || '未知'
+  }
+}
+
+export function scheduleSummary(source: {
+  schedule_type?: string
+  schedule_seconds: number
+  schedule_cron?: string | null
+  schedule_times?: string[]
+  schedule_timezone?: string
+  active_window_start?: string | null
+  active_window_end?: string | null
+}): string {
+  const tz = source.schedule_timezone || 'Asia/Shanghai'
+  let base = `每 ${intervalLabel(source.schedule_seconds)}`
+  if (source.schedule_type === 'daily_times' && source.schedule_times && source.schedule_times.length > 0) {
+    base = `每日定点 ${source.schedule_times.join(', ')} (${tz})`
+  } else if (source.schedule_type === 'cron' && source.schedule_cron) {
+    base = `Cron ${source.schedule_cron} (${tz})`
+  }
+  if (source.active_window_start && source.active_window_end) {
+    base += ` · 时段 ${source.active_window_start}-${source.active_window_end}`
+  }
+  return base
+}
+
 export function renderMarkdown(markdown: string): string {
   const html = marked.parse(markdown, { async: false }) as string
   return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })

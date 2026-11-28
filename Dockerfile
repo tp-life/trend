@@ -1,5 +1,5 @@
 # Build both binaries in one stage so API and worker share an image.
-FROM golang:1.24-alpine AS build
+FROM golang:1.25-alpine AS build
 
 RUN apk add --no-cache ca-certificates git
 WORKDIR /src

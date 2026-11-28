@@ -234,19 +234,23 @@ func ParseFeed(data []byte, feedURL string) ([]source.RawItem, error) {
 	}
 	feedTitle := strings.TrimSpace(firstNonEmpty(doc.Channel.Title, doc.Title))
 	items := make([]source.RawItem, 0, len(entries))
-	for _, e := range entries {
+	total := len(entries)
+	for i, e := range entries {
 		title := cleanText(firstNonEmpty(e.Title, e.Description))
 		if title == "" {
 			continue
 		}
 		link := e.link()
-		summary := cleanText(firstNonEmpty(e.Description, e.Summary, e.ContentRaw, e.Content))
-		content := cleanText(firstNonEmpty(e.Content, e.ContentRaw))
+		summary := cleanSummaryBoilerplate(cleanText(firstNonEmpty(e.Description, e.Summary, e.ContentRaw, e.Content)))
+		content := cleanSummaryBoilerplate(cleanText(firstNonEmpty(e.Content, e.ContentRaw)))
 		pub := parseTime(firstNonEmpty(e.PubDate, e.Published, e.Updated, e.Date))
 		guid := strings.TrimSpace(firstNonEmpty(e.GUID, e.ID, link, title))
 		sum := sha256.Sum256([]byte(feedURL + "|" + guid))
 		externalID := "rss:" + hex.EncodeToString(sum[:12])
-		meta := map[string]any{"feed_url": feedURL}
+		meta := map[string]any{
+			"feed_url": feedURL,
+			"rank":     i + 1,
+		}
 		if feedTitle != "" {
 			meta["feed_title"] = feedTitle
 		}
@@ -259,10 +263,26 @@ func ParseFeed(data []byte, feedURL string) ([]source.RawItem, error) {
 			Content:     content,
 			Language:    lang,
 			PublishedAt: pub,
-			Metadata:    meta,
+			Metrics: map[string]float64{
+				"score": float64(total - i),
+				"rank":  float64(i + 1),
+			},
+			Metadata: meta,
 		})
 	}
 	return items, nil
+}
+
+func cleanSummaryBoilerplate(s string) string {
+	s = strings.TrimSpace(s)
+	switch strings.ToLower(s) {
+	case "", "点击查看原文>", "点击查看原文", "查看原文", "阅读原文", "查看更多>", "查看更多", "read more", "continue reading":
+		return ""
+	}
+	s = strings.TrimSuffix(s, "点击查看原文>")
+	s = strings.TrimSuffix(s, "点击查看原文")
+	s = strings.TrimSuffix(s, "查看原文")
+	return strings.TrimSpace(s)
 }
 
 type feedDocument struct {

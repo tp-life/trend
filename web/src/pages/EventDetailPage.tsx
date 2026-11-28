@@ -14,7 +14,7 @@ import {
   sentimentLabel,
   trendLabel,
 } from '../lib/format'
-import { statusBadge, trendBadge } from '../components/EventCard'
+import { SourceChips, statusBadge, trendBadge } from '../components/EventCard'
 import { HeatChart } from '../components/HeatChart'
 import {
   Badge,
@@ -161,26 +161,26 @@ export function EventDetailPage() {
 
   return (
     <div className="page">
-      <div className="meta-row" style={{ marginBottom: 10 }}>
+      <div className="meta-row" style={{ marginBottom: 12 }}>
         <Link to="/events" className="btn small ghost">
-          <Icon name="arrow" size={13} /> 返回列表
+          <Icon name="arrow-left" size={13} /> 返回列表
         </Link>
         <span>事件 ID：<span className="mono">{event.id}</span></span>
         <span className="dot" />
-        <span>版本 {event.current_version}</span>
+        <span>版本 v{event.current_version}</span>
       </div>
 
       <section className="card detail-hero">
         <div className="meta-row">
-          {statusBadge(event.status)}
-          {trendBadge(event.trend_label)}
+          {event.source_count >= 2 && <Badge tone="blue">{event.source_count} 源共振</Badge>}
+          {trendBadge(event.trend_label) || statusBadge(event.status)}
           <Badge tone="neutral">{categoryLabel(event.category)}</Badge>
           <Badge tone="neutral">{regionLabel(event.region)}</Badge>
-          {event.source_count >= 2 && <Badge tone="blue">跨来源</Badge>}
         </div>
         <h1 className="detail-title">{event.title}</h1>
         {event.summary && <p className="detail-summary">{event.summary}</p>}
         <div className="meta-row">
+          {event.sources.length > 0 && <SourceChips sources={event.sources} max={8} />}
           <span>{event.source_count} 个来源</span>
           <span className="dot" />
           <span>{event.item_count} 条内容</span>
@@ -326,7 +326,8 @@ export function EventDetailPage() {
                           className="inline-note"
                           style={{ color: 'var(--brand)' }}
                         >
-                          {evidence.item.source_code || '来源'} <Icon name="external" size={11} />
+                          {evidence.item.source_name || evidence.item.source_code || '来源'}{' '}
+                          <Icon name="external" size={11} />
                         </a>
                       )}
                     </div>
@@ -372,11 +373,18 @@ export function EventDetailPage() {
                     <span>模型 {sentiment.model_name || '—'} {sentiment.model_version || ''}</span>
                   </div>
                   <div className="pill-row" style={{ marginTop: 10 }}>
-                    {Object.entries(sentiment.source_mix).map(([source, count]) => (
-                      <span key={source} className="tag">
-                        {source} × {count}
-                      </span>
-                    ))}
+                    {Object.entries(sentiment.source_mix).map(([code, count]) => {
+                      const label = event.sources.find((s) => s.code === code)?.name || code
+                      return (
+                        <Link
+                          key={code}
+                          to={`/events?source=${encodeURIComponent(code)}&channel=latest`}
+                          className="source-chip"
+                        >
+                          {label} × {count}
+                        </Link>
+                      )
+                    })}
                   </div>
                   {sentiment.aspects.length > 0 && (
                     <div className="pill-row" style={{ marginTop: 8 }}>
@@ -424,12 +432,16 @@ export function EventDetailPage() {
             <div className="metric-grid">
               <div className="metric-box">
                 <div className="label">综合热度</div>
-                <div className="value amber">{formatScore(event.hot_score)}</div>
-                <div className="note">来源内归一化</div>
+                <div className="value amber">
+                  {event.hot_score === null ? '—' : Math.round(event.hot_score * 100)}
+                </div>
+                <div className="note">0–100 综合分</div>
               </div>
               <div className="metric-box">
-                <div className="label">趋势分数</div>
-                <div className="value teal">{formatScore(event.trend_score)}</div>
+                <div className="label">趋势指数</div>
+                <div className="value teal">
+                  {event.trend_score === null ? '—' : Math.round(event.trend_score * 100)}
+                </div>
                 <div className="note">{trendLabel(event.trend_label)}</div>
               </div>
               <div className="metric-box">
@@ -458,7 +470,12 @@ export function EventDetailPage() {
                   const total = event.sources.reduce((sum, s) => sum + s.count, 0) || 1
                   return (
                     <div className="mix-row" key={source.code}>
-                      <span style={{ flex: '0 0 88px' }}>{source.name}</span>
+                      <Link
+                        to={`/events?source=${encodeURIComponent(source.code)}&channel=latest`}
+                        style={{ flex: '0 0 96px', color: 'var(--brand-dark)', fontWeight: 500 }}
+                      >
+                        {source.name}
+                      </Link>
                       <span className="mix-bar">
                         <span style={{ width: `${(source.count / total) * 100}%` }} />
                       </span>

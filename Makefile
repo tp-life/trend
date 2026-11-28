@@ -1,12 +1,12 @@
 SHELL := /bin/sh
 BIN := bin
-DATABASE_URL ?= postgres://localhost:5432/trendradar?sslmode=disable
 TEST_DATABASE_URL ?= postgres://localhost:5432/trendradar_test?sslmode=disable
 
 .PHONY: help
 help:
 	@echo "TrendRadar targets:"
-	@echo "  make build              Build API and worker binaries into $(BIN)/"
+	@echo "  make init-db            Create PostgreSQL database (if missing) and apply migrations"
+	@echo "  make build              Build API, worker, and initdb binaries into $(BIN)/"
 	@echo "  make test               Run unit tests"
 	@echo "  make test-integration   Run integration tests (needs TRENDRADAR_TEST_DATABASE_URL)"
 	@echo "  make vet                go vet ./..."
@@ -22,9 +22,14 @@ help:
 	@echo "  make backup             Dump PostgreSQL to backups/trendradar.sql"
 	@echo "  make restore FILE=...   Restore a dump (dangerous; stops api/worker first)"
 
+.PHONY: init-db
+init-db:
+	./scripts/init-db.sh
+
 .PHONY: build
 build:
 	mkdir -p $(BIN)
+	CGO_ENABLED=0 go build -trimpath -o $(BIN)/trendradar-initdb ./cmd/initdb
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/trendradar-api ./cmd/api
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/trendradar-worker ./cmd/worker
 
@@ -46,15 +51,15 @@ web-build:
 
 .PHONY: reclassify
 reclassify:
-	TRENDRADAR_DATABASE_URL="$(DATABASE_URL)" go run ./cmd/reclassify
+	go run ./cmd/reclassify
 
 .PHONY: dev-api
 dev-api:
-	TRENDRADAR_DATABASE_URL="$(DATABASE_URL)" go run ./cmd/api
+	go run ./cmd/api
 
 .PHONY: dev-worker
 dev-worker:
-	TRENDRADAR_DATABASE_URL="$(DATABASE_URL)" go run ./cmd/worker
+	go run ./cmd/worker
 
 .PHONY: native-build
 native-build: build web-build

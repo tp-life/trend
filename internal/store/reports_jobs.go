@@ -369,21 +369,24 @@ func (s *Store) EnqueueJob(ctx context.Context, kind string, sourceID, eventID *
 	return tag.RowsAffected() > 0, nil
 }
 
-// EnsureSourceJob enqueues one collection job and schedules the next run.
-func (s *Store) EnsureSourceJob(ctx context.Context, sourceID uuid.UUID, interval time.Duration) (bool, error) {
+// EnsureSourceJob enqueues one collection job and schedules the next run at nextRunAt.
+func (s *Store) EnsureSourceJob(ctx context.Context, sourceID uuid.UUID, nextRunAt time.Time, maxAttempts int) (bool, error) {
+	if maxAttempts < 1 {
+		maxAttempts = 3
+	}
 	var inserted bool
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		var jobID uuid.UUID
 		err := tx.QueryRow(ctx, `
-			INSERT INTO jobs(kind, source_id) VALUES('collect_source',$1)
-			ON CONFLICT DO NOTHING RETURNING id`, sourceID).Scan(&jobID)
+			INSERT INTO jobs(kind, source_id, max_attempts) VALUES('collect_source',$1,$2)
+			ON CONFLICT DO NOTHING RETURNING id`, sourceID, maxAttempts).Scan(&jobID)
 		created := err == nil
 		if err != nil && !isNoRows(err) {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			UPDATE sources SET next_run_at=now() + make_interval(secs => $2) WHERE id=$1`,
-			sourceID, int(interval.Seconds()))
+			UPDATE sources SET next_run_at=$2 WHERE id=$1`,
+			sourceID, nextRunAt.UTC())
 		if err != nil {
 			return err
 		}
@@ -411,7 +414,7 @@ func (s *Store) EnsureRecurringJob(ctx context.Context, kind string, interval ti
 }
 
 // EnsureReportJob enqueues a report generation job once per period and topic.
-func (s *Store) EnsureReportJob(ctx context.Context, reportType, topic string, start, end time.Time) (bool, error) {
+func (s *Store) EnsureReportJob(ctx context.Context, reportType, topic string, start, end time.Time, force bool) (bool, error) {
 	topic = strings.TrimSpace(topic)
 	payload := map[string]any{
 		"report_type":  reportType,
@@ -420,6 +423,9 @@ func (s *Store) EnsureReportJob(ctx context.Context, reportType, topic string, s
 	}
 	if topic != "" {
 		payload["topic"] = topic
+	}
+	if force {
+		payload["force"] = true
 	}
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO jobs(kind, payload)

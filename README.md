@@ -76,15 +76,15 @@
 ### 启动
 
 ```bash
-# 本仓库已为本机生成 .env.native（已被 .gitignore 忽略）；其他机器先：
-# cp .env.native.example .env.native && 编辑 TRENDRADAR_DATABASE_URL
+# 零配置即可启动（所有参数均有安全本地默认值）；如需自定义代理/密钥：
+# cp .env.example .env
 ./scripts/native-up.sh          # 构建 Go 二进制；缺少 web/dist 时会自动构建前端
 # 打开 http://localhost:8080
 ```
 
 `scripts/native-up.sh` 会：
 
-1. 从 `.env.native` 读取配置；
+1. 自动读取可选的 `.env` 配置（与 `go run`、`make dev-api` 和 `docker compose` 共用同一份文件）；
 2. 检查 PostgreSQL 连通性；
 3. 构建 `bin/trendradar-api` 与 `bin/trendradar-worker`；
 4. 在缺少 `web/dist` 时构建前端；
@@ -111,21 +111,22 @@ make reclassify                         # 分类词表变更后重算已有事�
 - 数据库迁移在 API/Worker 启动时自动执行，可重复运行。
 - Hacker News、GitHub、GDELT、Wikipedia Pageviews 默认已批准并启用。
 - **国内发布方 RSS 默认 `review_required` / disabled**：到「数据源」页面核对每个发布方的条款、版权和频率后，逐站点击「批准并启用」。没有统一批量批准，避免把“可访问”误当成“可采集/可再分发”。
-- **YouTube** 需要在 `.env.native` 设置 `TRENDRADAR_YOUTUBE_API_KEY`，确认 Google API 条款后批准；默认区域为 HK，可在来源配置中改为 TW/US/CN。
+- **无头浏览器与定时调度**：微博、知乎、百度、抖音、小红书、36氪默认内置 `headless_browser` 站点预设（自动驱动本机 Chrome / Edge / Chromium，Docker 下自动连接 `chromium` 容器），并支持在 Web 后台「数据源」页配置固定间隔、每日定点时间（`HH:MM`）、Cron 表达式、活跃时段与自定义 CSS 选择器网页源。
+- **YouTube** 需要在 `.env` 设置 `TRENDRADAR_YOUTUBE_API_KEY`，确认 Google API 条款后批准；默认区域为 HK，可在来源配置中改为 TW/US/CN。
 - **Mastodon** 默认实例为 `https://m.cmx.im`；需先审查该实例规则和隐私预期，再批准启用。
 - 通用 RSS：`TRENDRADAR_RSS_FEEDS` 仍可用于额外 feed；不设置 `TRENDRADAR_RSS_AUTO_APPROVE=true` 时保持 `review_required`。
 - GDELT 免费 Doc API 对共享 IP 可能返回 429；系统会显示 `rate_limited` 并退避，不影响其他来源。
-- 国外来源（Hacker News、GitHub、GDELT、Wikipedia、YouTube 等）无法直连时，在 `.env.native` 设置 `TRENDRADAR_PROXY_URL`（如 `http://127.0.0.1:7890`）并重启 Worker；本地来源可通过 `TRENDRADAR_NO_PROXY` 绕过代理。
-- 默认本地单用户模式不启用密钥。若通过局域网/公网访问，请在 `.env.native` 中设置 `TRENDRADAR_API_KEY` 和 `TRENDRADAR_ADMIN_KEY`，并在前面加 TLS 反向代理。
+- 国外来源（Hacker News、GitHub、GDELT、Wikipedia、YouTube 等）无法直连时，在 `.env` 设置 `TRENDRADAR_PROXY_URL`（如 `http://127.0.0.1:7890`）并重启 Worker；本地来源可通过 `TRENDRADAR_NO_PROXY` 绕过代理。
+- 默认本地单用户模式不启用密钥。若通过局域网/公网访问，请在 `.env` 中设置 `TRENDRADAR_API_KEY` 和 `TRENDRADAR_ADMIN_KEY`，并在前面加 TLS 反向代理。
 
 ### 开发模式（前后端分离）
 
 ```bash
-# 终端 1：API（使用 .env.native 中的数据库配置）
-TRENDRADAR_DATABASE_URL='postgres://localhost:5432/trendradar?sslmode=disable' go run ./cmd/api
+# 终端 1：API（自动读取根目录 .env，无 .env 时使用默认值）
+make dev-api
 
 # 终端 2：Worker
-TRENDRADAR_DATABASE_URL='postgres://localhost:5432/trendradar?sslmode=disable' go run ./cmd/worker
+make dev-worker
 
 # 终端 3：Vite（/api 代理到 :8080）
 cd web && npm ci && npm run dev   # http://localhost:5173
@@ -300,11 +301,11 @@ cd web && npm run build
 原生模式：
 
 ```bash
-set -a; . ./.env.native; set +a
+set -a; [ -f ./.env ] && . ./.env; set +a
 mkdir -p backups
-pg_dump "$TRENDRADAR_DATABASE_URL" --format=plain --no-owner > backups/trendradar.sql
+pg_dump "${TRENDRADAR_DATABASE_URL:-postgres://localhost:5432/trendradar?sslmode=disable}" --format=plain --no-owner > backups/trendradar.sql
 ./scripts/native-down.sh
-psql "$TRENDRADAR_DATABASE_URL" -v ON_ERROR_STOP=1 < backups/trendradar.sql
+psql "${TRENDRADAR_DATABASE_URL:-postgres://localhost:5432/trendradar?sslmode=disable}" -v ON_ERROR_STOP=1 < backups/trendradar.sql
 ./scripts/native-up.sh --no-build
 ```
 
@@ -351,9 +352,9 @@ internal/...       后端模块（见上表）
 web/               React + TypeScript + ECharts
 scripts/           native-up/down/status/logs 原生进程脚本
 docs/              PRD、技术设计、架构、计划、数据源、SQL/OpenAPI 草案、验收清单
-.env.native.example 原生运行配置模板
+.env.example       统一环境配置模板（原生运行与 Docker 通用，可选）
 Dockerfile         API/Worker 镜像
-docker-compose.yml 数据库 + API + Worker + Web
+docker-compose.yml 数据库 + Chromium + API + Worker + Web
 ```
 
 ## 已知限制

@@ -29,7 +29,6 @@ type Config struct {
 	MaxJobAttempts int
 	SnapshotEvery  time.Duration
 	ReportHourUTC  int
-	RetentionDays  int
 	LogLevel       string
 	UserAgent      string
 	OllamaURL      string
@@ -52,18 +51,32 @@ type Config struct {
 
 	RSSFeeds       []string
 	RSSAutoApprove bool
+
+	// Headless browser (CDP / chromedp) settings.
+	BrowserPath           string
+	BrowserWSURL          string
+	BrowserHeadless       bool
+	BrowserTimeout        time.Duration
+	BrowserMaxConcurrency int
+	BrowserUserAgent      string
+	BrowserProfileDir     string
+	DefaultTimezone       string
 }
 
-// Load reads environment variables. It returns an error only for values that
-// cannot be parsed; missing values fall back to defaults.
+// Load automatically loads an optional .env file (without overriding existing
+// environment variables) and parses configuration. Missing values fall back to
+// safe local defaults so both native runs and Docker Compose work out of the box.
 func Load() (Config, error) {
+	if err := loadDotEnv(); err != nil {
+		return Config{}, fmt.Errorf("load env file: %w", err)
+	}
 	c := Config{
 		DatabaseURL:     env("TRENDRADAR_DATABASE_URL", "postgres://localhost:5432/trendradar?sslmode=disable"),
 		HTTPAddr:        env("TRENDRADAR_HTTP_ADDR", ":8080"),
 		WebDir:          os.Getenv("TRENDRADAR_WEB_DIR"),
 		AdminKey:        os.Getenv("TRENDRADAR_ADMIN_KEY"),
 		APIKey:          os.Getenv("TRENDRADAR_API_KEY"),
-		AllowedOrigin:   env("TRENDRADAR_ALLOWED_ORIGIN", "http://localhost:5173"),
+		AllowedOrigin:   env("TRENDRADAR_ALLOWED_ORIGIN", "http://localhost:8080,http://localhost:8081,http://localhost:8090,http://localhost:5173,http://127.0.0.1:8080,http://127.0.0.1:8081,http://127.0.0.1:8090,http://127.0.0.1:5173"),
 		RateLimitPerMin: envInt("TRENDRADAR_RATE_LIMIT_PER_MIN", 240),
 		WorkerCount:     envInt("TRENDRADAR_WORKER_COUNT", 2),
 		SchedulerTick:   envDuration("TRENDRADAR_SCHEDULER_TICK", 15*time.Second),
@@ -76,7 +89,7 @@ func Load() (Config, error) {
 		UserAgent:       env("TRENDRADAR_USER_AGENT", "TrendRadar/0.1 (+https://github.com/tping/trendradar; personal research)"),
 		OllamaURL:       os.Getenv("TRENDRADAR_OLLAMA_URL"),
 		OllamaModel:     env("TRENDRADAR_OLLAMA_MODEL", "qwen2.5:7b"),
-		RadarMinHot:     envFloat("TRENDRADAR_RADAR_MIN_HOT", 0.45),
+		RadarMinHot:     envFloat("TRENDRADAR_RADAR_MIN_HOT", 0.50),
 
 		GitHubToken:       os.Getenv("TRENDRADAR_GITHUB_TOKEN"),
 		GDELTQuery:        env("TRENDRADAR_GDELT_QUERY", "(sourcelang:english OR sourcelang:chinese)"),
@@ -91,6 +104,16 @@ func Load() (Config, error) {
 
 		RSSFeeds:       splitCSV(os.Getenv("TRENDRADAR_RSS_FEEDS")),
 		RSSAutoApprove: envBool("TRENDRADAR_RSS_AUTO_APPROVE", false),
+
+		BrowserPath:           os.Getenv("TRENDRADAR_BROWSER_PATH"),
+		BrowserWSURL:          os.Getenv("TRENDRADAR_BROWSER_WS_URL"),
+		BrowserHeadless:       envBool("TRENDRADAR_BROWSER_HEADLESS", true),
+		BrowserTimeout:        envDuration("TRENDRADAR_BROWSER_TIMEOUT", 45*time.Second),
+		BrowserMaxConcurrency: envInt("TRENDRADAR_BROWSER_MAX_CONCURRENCY", 2),
+		BrowserUserAgent: env("TRENDRADAR_BROWSER_USER_AGENT",
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+		BrowserProfileDir: os.Getenv("TRENDRADAR_BROWSER_PROFILE_DIR"),
+		DefaultTimezone:   env("TRENDRADAR_DEFAULT_TIMEZONE", "Asia/Shanghai"),
 	}
 
 	if c.DatabaseURL == "" {
@@ -110,6 +133,12 @@ func Load() (Config, error) {
 	}
 	if c.RadarMinHot > 1 {
 		c.RadarMinHot = 1
+	}
+	if c.BrowserMaxConcurrency < 1 {
+		c.BrowserMaxConcurrency = 1
+	}
+	if c.BrowserTimeout < 5*time.Second {
+		c.BrowserTimeout = 5 * time.Second
 	}
 	return c, nil
 }

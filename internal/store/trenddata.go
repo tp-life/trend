@@ -153,7 +153,7 @@ func (s *Store) loadTrendInputs(ctx context.Context, since time.Time, limit int,
 
 	srcRows, err := s.pool.Query(ctx, `
 		SELECT code, enabled, authorization_status, last_success_at, schedule_seconds,
-		       consecutive_failures
+		       schedule_type, last_health_status, consecutive_failures
 		FROM sources`)
 	if err != nil {
 		return nil, err
@@ -162,20 +162,28 @@ func (s *Store) loadTrendInputs(ctx context.Context, since time.Time, limit int,
 	healthy := map[string]bool{}
 	var enabledSources []string
 	for srcRows.Next() {
-		var code, auth string
+		var code, auth, schedType, lastHealth string
 		var enabled bool
 		var lastSuccess *time.Time
 		var schedule, failures int
-		if err := srcRows.Scan(&code, &enabled, &auth, &lastSuccess, &schedule, &failures); err != nil {
+		if err := srcRows.Scan(&code, &enabled, &auth, &lastSuccess, &schedule, &schedType, &lastHealth, &failures); err != nil {
 			return nil, err
 		}
 		if enabled && auth == "approved" {
 			enabledSources = append(enabledSources, code)
-			window := time.Duration(schedule) * time.Second * 3
-			if window < 15*time.Minute {
-				window = 15 * time.Minute
+			var window time.Duration
+			if schedType == "daily_times" || schedType == "cron" {
+				// Scheduled daily/cron sources may intentionally run only once or twice
+				// per day; do not penalize them with a short interval*3 window.
+				window = 36 * time.Hour
+			} else {
+				window = time.Duration(schedule) * time.Second * 3
+				if window < 15*time.Minute {
+					window = 15 * time.Minute
+				}
 			}
-			healthy[code] = failures == 0 && lastSuccess != nil && now.Sub(*lastSuccess) <= window
+			healthy[code] = failures == 0 && lastHealth != "auth_required" &&
+				lastHealth != "rate_limited" && lastSuccess != nil && now.Sub(*lastSuccess) <= window
 		}
 	}
 	for i := range inputs {

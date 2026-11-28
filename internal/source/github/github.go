@@ -24,6 +24,7 @@ const (
 // Connector fetches repositories matching an operator-configured query.
 type Connector struct {
 	query   string
+	sort    string
 	perPage int
 	token   string
 	ua      string
@@ -32,10 +33,15 @@ type Connector struct {
 }
 
 // New creates the connector from JSON config:
-// {"query":"stars:>50 pushed:>2026-01-01","per_page":20}.
+// {"query":"stars:>100","sort":"stars","per_page":20}.
+// When query is empty or the legacy default, Fetch dynamically queries
+// repositories created within the last 30 days with >=100 stars sorted by
+// stars so results reflect genuinely trending new projects rather than old
+// repos that happened to receive a minor commit.
 func New(cfg source.Config) (source.Connector, error) {
 	var conf struct {
 		Query   string `json:"query"`
+		Sort    string `json:"sort"`
 		PerPage int    `json:"per_page"`
 	}
 	if len(cfg.ConfigJSON) > 0 {
@@ -43,14 +49,23 @@ func New(cfg source.Config) (source.Connector, error) {
 			return nil, fmt.Errorf("github config: %w", err)
 		}
 	}
-	if strings.TrimSpace(conf.Query) == "" {
-		conf.Query = "stars:>50 pushed:>2026-01-01"
+	q := strings.TrimSpace(conf.Query)
+	sortBy := strings.TrimSpace(conf.Sort)
+	if q == "" || q == "stars:>50 pushed:>2026-01-01" {
+		q = ""
+		if sortBy == "" {
+			sortBy = "stars"
+		}
+	}
+	if sortBy == "" {
+		sortBy = "stars"
 	}
 	if conf.PerPage <= 0 || conf.PerPage > 50 {
 		conf.PerPage = 20
 	}
 	return &Connector{
-		query:   strings.TrimSpace(conf.Query),
+		query:   q,
+		sort:    sortBy,
 		perPage: conf.PerPage,
 		token:   cfg.GitHubToken,
 		ua:      cfg.UserAgent,
@@ -61,7 +76,7 @@ func New(cfg source.Config) (source.Connector, error) {
 
 // NewWithClient is used by tests.
 func NewWithClient(query string, perPage int, token, ua string, client source.HTTPDoer) *Connector {
-	return &Connector{query: query, perPage: perPage, token: token, ua: ua, client: client, base: apiBase}
+	return &Connector{query: query, sort: "stars", perPage: perPage, token: token, ua: ua, client: client, base: apiBase}
 }
 
 func (c *Connector) ID() string { return id }
@@ -96,9 +111,18 @@ type repo struct {
 func (c *Connector) Fetch(ctx context.Context, cursor source.Cursor) (source.FetchResult, error) {
 	now := time.Now().UTC()
 	result := source.FetchResult{FetchedAt: now}
+	effectiveQuery := c.query
+	if effectiveQuery == "" {
+		since := now.AddDate(0, 0, -30).Format("2006-01-02")
+		effectiveQuery = "stars:>100 created:>" + since
+	}
+	sortBy := c.sort
+	if sortBy == "" {
+		sortBy = "stars"
+	}
 	q := url.Values{}
-	q.Set("q", c.query)
-	q.Set("sort", "updated")
+	q.Set("q", effectiveQuery)
+	q.Set("sort", sortBy)
 	q.Set("order", "desc")
 	q.Set("per_page", strconv.Itoa(c.perPage))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/search/repositories?"+q.Encode(), nil)
@@ -142,7 +166,7 @@ func (c *Connector) Fetch(ctx context.Context, cursor source.Cursor) (source.Fet
 		meta := map[string]any{
 			"owner":      r.Owner.Login,
 			"topics":     r.Topics,
-			"query":      c.query,
+			"query":      effectiveQuery,
 			"created_at": r.CreatedAt,
 		}
 		if r.License != nil {
@@ -165,7 +189,7 @@ func (c *Connector) Fetch(ctx context.Context, cursor source.Cursor) (source.Fet
 			Metadata:    meta,
 		})
 	}
-	next := source.Cursor{"last_run_at": now.Format(time.RFC3339), "query": c.query}
+	next := source.Cursor{"last_run_at": now.Format(time.RFC3339), "query": effectiveQuery}
 	result.NextCursor = &next
 	return result, nil
 }

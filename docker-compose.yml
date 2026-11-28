@@ -23,6 +23,11 @@ x-app-env: &app-env
   TRENDRADAR_SNAPSHOT_INTERVAL: ${TRENDRADAR_SNAPSHOT_INTERVAL:-15m}
   TRENDRADAR_REPORT_HOUR_UTC: ${TRENDRADAR_REPORT_HOUR_UTC:-8}
   TRENDRADAR_SOURCE_TIMEOUT: ${TRENDRADAR_SOURCE_TIMEOUT:-90s}
+  TRENDRADAR_DEFAULT_TIMEZONE: ${TRENDRADAR_DEFAULT_TIMEZONE:-Asia/Shanghai}
+  TRENDRADAR_BROWSER_WS_URL: ${TRENDRADAR_BROWSER_WS_URL:-http://chromium:9222}
+  TRENDRADAR_BROWSER_HEADLESS: ${TRENDRADAR_BROWSER_HEADLESS:-true}
+  TRENDRADAR_BROWSER_TIMEOUT: ${TRENDRADAR_BROWSER_TIMEOUT:-45s}
+  TRENDRADAR_BROWSER_MAX_CONCURRENCY: ${TRENDRADAR_BROWSER_MAX_CONCURRENCY:-2}
 
 services:
   db:
@@ -61,6 +66,11 @@ services:
       retries: 3
     restart: unless-stopped
 
+  chromium:
+    image: chromedp/headless-shell:latest
+    shm_size: "1gb"
+    restart: unless-stopped
+
   worker:
     build: .
     command: ["/app/trendradar-worker"]
@@ -68,6 +78,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      chromium:
+        condition: service_started
     healthcheck:
       disable: true
     restart: unless-stopped
